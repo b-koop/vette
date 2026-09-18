@@ -1,0 +1,38 @@
+# Example workflow for a repo adopting vette-review.
+#
+# Copy this into the consuming repo as .github/workflows/vette-review.yml
+# and adjust `test-command` to that repo's own test runner.
+name: vette-review
+
+# IMPORTANT: use `pull_request`, not `pull_request_target`. With
+# `pull_request`, GitHub withholds repo secrets (ANTHROPIC_API_KEY,
+# GITHUB_TOKEN) from workflow runs triggered by a fork's pull request by
+# default, so fork PRs are reviewed with no credentials rather than with
+# elevated ones. Switching to `pull_request_target` to review forks
+# requires the full fork-trust design this action does not implement yet
+# (see the project README's "out of scope for v1" section) — don't do it
+# without that.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  vette-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 200
+
+      - uses: <owner>/review@v1 # replace with this action's actual GitHub owner/repo once published
+        with:
+          model: "anthropic/claude-sonnet-5"
+          test-command: "npm test"
+          fail-on: "critical"
+          post-severities: "critical,non-critical"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

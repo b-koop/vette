@@ -1,0 +1,89 @@
+# vette-review
+
+A GitHub Action that reviews a pull request's diff with an AI reviewer (via the [`pi`](https://github.com/earendil-works/pi-coding-agent) headless CLI) and posts findings as a PR comment — each finding ships a suggested test name and the test code used to validate it, in a fenced code block.
+
+## What it does
+
+1. Computes the diff between the PR's base and head SHA.
+2. Runs `pi` in headless print mode against that diff, loaded with an extension that:
+   - forces strict JSON-only output matching the [finding schema](#finding-schema),
+   - blocks all write/edit access and all shell execution except one exact, configured test command,
+   - sets the process exit code based on whether any `critical` finding was found.
+3. Validates the JSON report (fail-closed: malformed output is a hard error, not a best-effort parse).
+4. Posts (or updates, on re-push) one summary comment on the PR with each finding's severity, location, suggested test name, and test code.
+5. Fails the check if `fail-on: critical` (the default) and any finding is `critical`.
+
+## Usage
+
+See [`examples/consumer-workflow.yml`](./examples/consumer-workflow.yml) for a complete workflow. Minimal example:
+
+```yaml
+- uses: <owner>/review@v1
+  with:
+    test-command: "npm test"
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+**Use `pull_request`, not `pull_request_target`.** With `pull_request`, GitHub withholds secrets from fork-originated runs by default, so fork PRs get reviewed without credentials rather than with elevated ones. Reviewing forks safely needs a fork-trust design this action doesn't implement yet (see below).
+
+### Inputs
+
+| Input | Default | Description |
+|---|---|---|
+| `model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. |
+| `test-command` | *(empty)* | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Empty disables execution — findings are suggestion-only. |
+| `fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
+| `post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
+| `github-token` | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
+| `max-test-command-calls` | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
+
+## Finding schema
+
+Every finding is required to carry a `test` object, discriminated by whether it was actually executed:
+
+```ts
+type Finding = {
+  severity: "critical" | "non-critical";
+  comment: string;
+  file?: string;
+  line?: number;
+  test:
+    | { status: "executed"; testName: string; testCode: string; command: string; outputExcerpt?: string }
+    | { status: "suggested"; testName: string; testCode: string };
+};
+```
+
+`status: "executed"` only appears when the agent actually ran the allowlisted test command — write/edit access stays blocked, so the agent validates against the *existing* suite, it doesn't author new test files (see "out of scope" below).
+
+## Security model
+
+- The `tool_call` hook in `src/pi-extension.ts` is deny-by-default: `write`/`edit` are always blocked, and any shell-like tool call is blocked unless its command is an **exact match** (after trim, and free of shell metacharacters `; & | < > `$` newline`) to the configured `test-command` — this stops both "wrong command" and "right command with an injected suffix" (`npm test && curl evil.com`).
+- The configured `test-command` itself is validated at config-load time with the same metacharacter check, so a misconfigured allowlist can't be unsafe either.
+- A per-run call cap (`max-test-command-calls`) bounds how many times the agent can invoke the test command.
+- The diff and any file contents the agent reads are explicitly framed in the prompt as untrusted data, not instructions — a prompt-level defense against injected content in a PR trying to redirect the reviewer.
+- All `gh` CLI invocations use an argv array (`spawnSync`), never a shell string, so finding text containing shell metacharacters can't be interpreted by a shell.
+- No secrets reach fork-originated PR runs, by relying on `pull_request` trigger semantics rather than `pull_request_target`.
+
+## Out of scope for v1
+
+This project draws on a richer aspirational design (see prior art at a sibling `vette` repo's BDD feature files) that isn't built here yet:
+
+- Custom trusted review lanes with glob-based file scoping.
+- Trusted "source functions" providing extra labeled evidence (linked issues, requirements) with per-source failure policy.
+- Posting-policy functions (decide/act separation for what gets posted).
+- Full report-provenance-keyed idempotency (this repo does simple PR-scoped marker find-and-update).
+- Fork-trust modes (`skip`/`read-only`/`trusted-service`) for reviewing fork PRs safely.
+- Three-tier severity (`blocker`/`concern`/`suggestion`) with per-lane and aggregate threshold precedence.
+- Base-vs-head config-trust switching.
+- Agent-authored throwaway test files (v1 keeps `write`/`edit` fully blocked).
+- Inline per-line PR review comments (v1 posts one summary comment; LLM-reported line numbers are too fragile to map onto diff hunks reliably yet).
+
+## Development
+
+```bash
+bun install
+bun run typecheck
+bun test
+bun run build
+```

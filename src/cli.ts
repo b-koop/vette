@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+import path from "path";
+import { fileURLToPath } from "url";
+import { loadConfig, ConfigError } from "./config.js";
+import { runReviewOnce } from "./run-review.js";
+import { postOrUpdateReviewComment } from "./github-comment.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function getArgValue(flag: string): string | undefined {
+  const idx = process.argv.findIndex((a) => a === flag);
+  if (idx === -1) return undefined;
+  return process.argv[idx + 1];
+}
+
+function printUsage(exitCode: number): never {
+  console.error(
+    [
+      "Usage:",
+      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [--pr <number>]",
+      "Options:",
+      "  --pr <number>   Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      "  --help",
+    ].join("\n"),
+  );
+  process.exit(exitCode);
+}
+
+async function main(): Promise<void> {
+  if (process.argv.includes("--help") || process.argv.includes("-h")) {
+    printUsage(0);
+  }
+
+  const repository = getArgValue("--repository");
+  const baseSha = getArgValue("--baseSha");
+  const headSha = getArgValue("--headSha");
+  const prArg = getArgValue("--pr");
+
+  if (!repository || !baseSha || !headSha) {
+    printUsage(2);
+  }
+
+  let config;
+  try {
+    config = loadConfig();
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      console.error(`Configuration error: ${err.message}`);
+      process.exit(2);
+    }
+    throw err;
+  }
+
+  const extensionPath = path.join(__dirname, "pi-extension-entry.js");
+  const result = await runReviewOnce(
+    { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined },
+    config,
+    extensionPath,
+  );
+
+  if (result.status === "empty-diff") {
+    console.log(JSON.stringify({ status: "empty-diff", findings: [] }, null, 2));
+    process.exit(0);
+  }
+
+  if (result.status === "malformed-output") {
+    console.error("Review agent produced malformed output:");
+    console.error(result.stderr);
+    process.exit(3);
+  }
+
+  console.log(JSON.stringify(result.report, null, 2));
+
+  if (prArg && config.githubToken && config.failOn !== undefined) {
+    const [owner, repo] = repository.split("/");
+    if (owner && repo) {
+      const { action } = await postOrUpdateReviewComment({
+        owner,
+        repo,
+        prNumber: Number(prArg),
+        report: result.report,
+        postSeverities: config.postSeverities,
+      });
+      console.error(`PR comment ${action}.`);
+    }
+  }
+
+  if (config.failOn === "critical" && result.exitCode === 4) {
+    process.exit(4);
+  }
+  process.exit(0);
+}
+
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? (err.stack ?? err.message) : String(err));
+  process.exit(1);
+});

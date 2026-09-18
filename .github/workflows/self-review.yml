@@ -1,0 +1,28 @@
+name: Self review
+
+# Dogfoods this action against its own pull requests. Uses `pull_request`
+# (not `pull_request_target`) so PRs from forks never receive
+# ANTHROPIC_API_KEY / GITHUB_TOKEN — see examples/consumer-workflow.yml for
+# the guardrail this relies on.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  vette-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 200
+
+      - uses: ./
+        with:
+          test-command: "bun test"
+          fail-on: "critical"
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
