@@ -55,11 +55,18 @@ runs:
       shell: bash
       run: npm i -g --ignore-scripts @earendil-works/pi-coding-agent
 
+    - name: Install bun
+      shell: bash
+      run: |
+        if ! command -v bun >/dev/null 2>&1; then
+          curl -fsSL https://bun.sh/install | bash
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+        fi
+
     - name: Install dependencies and build
       shell: bash
       working-directory: ${{ github.action_path }}
       run: |
-        npm i -g bun --ignore-scripts 2>/dev/null || true
         bun install --no-save
         bun run build
 
