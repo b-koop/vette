@@ -1,26 +1,63 @@
 #!/usr/bin/env node
 import path from "path";
 import { fileURLToPath } from "url";
-import { loadConfig, ConfigError } from "./config.js";
+import {
+  loadConfig,
+  ConfigError,
+  isValidThinkingLevel,
+  isValidFailOn,
+  parsePostSeverities,
+  ALLOWED_THINKING_LEVELS,
+  ALLOWED_FAIL_ON,
+} from "./config.js";
 import { runReviewOnce } from "./run-review.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Returns the value following `flag` in argv, or undefined if `flag` isn't
+ * present at all. Exits with usage error 2 if `flag` IS present but its
+ * value is missing or itself looks like a flag (e.g. `--model --fail-on
+ * none` would otherwise silently set model to the literal "--fail-on" and
+ * drop both intended settings) or empty (e.g. `--model ""`).
+ */
 function getArgValue(flag: string): string | undefined {
   const idx = process.argv.findIndex((a) => a === flag);
   if (idx === -1) return undefined;
-  return process.argv[idx + 1];
+  const value = process.argv[idx + 1];
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    console.error(`Configuration error: ${flag} requires a value`);
+    printUsage(2);
+  }
+  return value;
 }
 
 function printUsage(exitCode: number): never {
   console.error(
     [
       "Usage:",
-      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [--pr <number>]",
+      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [options]",
+      "",
+      "Required:",
+      "  --repository <owner/repo>",
+      "  --baseSha <sha>",
+      "  --headSha <sha>",
+      "",
       "Options:",
-      "  --pr <number>   Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      "  --pr <number>            Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
+      "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
+      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: unset (pi's own default; --thinking is only passed to pi when this is set).`,
+      `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
+      "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",
       "  --help",
+      "",
+      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
+      "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
+      "",
+      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required: it must reach the",
+      "pi child process's own config load, so it cannot be a CLI-only flag. Configuration fails with no test-command set.",
     ].join("\n"),
   );
   process.exit(exitCode);
@@ -35,9 +72,28 @@ async function main(): Promise<void> {
   const baseSha = getArgValue("--baseSha");
   const headSha = getArgValue("--headSha");
   const prArg = getArgValue("--pr");
+  const providerArg = getArgValue("--provider");
+  const modelArg = getArgValue("--model");
+  const thinkingArg = getArgValue("--thinking");
+  const failOnArg = getArgValue("--fail-on");
+  const postSeveritiesArg = getArgValue("--post-severities");
 
   if (!repository || !baseSha || !headSha) {
     printUsage(2);
+  }
+
+  if (thinkingArg !== undefined && !isValidThinkingLevel(thinkingArg)) {
+    console.error(
+      `Configuration error: invalid --thinking level "${thinkingArg}" (must be one of ${ALLOWED_THINKING_LEVELS.join(", ")})`,
+    );
+    process.exit(2);
+  }
+
+  if (failOnArg !== undefined && !isValidFailOn(failOnArg)) {
+    console.error(
+      `Configuration error: invalid --fail-on level "${failOnArg}" (must be one of ${ALLOWED_FAIL_ON.join(", ")})`,
+    );
+    process.exit(2);
   }
 
   let config;
@@ -49,6 +105,22 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     throw err;
+  }
+
+  if (providerArg !== undefined) config.provider = providerArg;
+  if (modelArg !== undefined) config.model = modelArg;
+  if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) config.thinking = thinkingArg;
+  if (failOnArg !== undefined && isValidFailOn(failOnArg)) config.failOn = failOnArg;
+  if (postSeveritiesArg !== undefined) {
+    try {
+      config.postSeverities = parsePostSeverities(postSeveritiesArg);
+    } catch (err) {
+      if (err instanceof ConfigError) {
+        console.error(`Configuration error: ${err.message}`);
+        process.exit(2);
+      }
+      throw err;
+    }
   }
 
   const extensionPath = path.join(__dirname, "pi-extension-entry.js");
@@ -84,7 +156,7 @@ async function main(): Promise<void> {
 
   console.log(JSON.stringify(result.report, null, 2));
 
-  if (prArg && config.githubToken && config.failOn !== undefined) {
+  if (prArg && config.githubToken) {
     const [owner, repo] = repository.split("/");
     if (owner && repo) {
       const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({

@@ -41,16 +41,21 @@ To use OpenRouter instead of Anthropic directly:
 
 ### Inputs
 
-| Input | Default | Description |
-|---|---|---|
-| `provider` | *(empty)* | Provider passed to `pi`'s `--provider` flag (e.g. `anthropic`, `openrouter`, `openai`). Optional — leave empty to let `model` (or pi's own default) determine the provider. |
-| `model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. When `provider` is set to `openrouter`, use a bare OpenRouter model id (e.g. `z-ai/glm-latest`, `anthropic/claude-sonnet-4.5`) — see `pi --list-models openrouter`. |
-| `api-key` | *(empty)* | API key passed to `pi`'s `--api-key` flag. Optional — leave empty to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
-| `test-command` | *(empty)* | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Empty disables execution — findings are suggestion-only. |
-| `fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
-| `post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
-| `github-token` | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
-| `max-test-command-calls` | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
+Every input below except `api-key`, `github-token`, `test-command`, and `max-test-command-calls` is threaded through to `cli.ts` as an actual `--flag` argument by `scripts/run.sh` — `cli.ts` never reads them back out of an env var itself (`vette-review --help` is the single source of truth for the CLI contract). `api-key` and `github-token` are env-only because they're secrets, never accepted as CLI arguments since process arguments are visible in process listings and CI-echoed commands. `test-command` and `max-test-command-calls` are env-only because they must reach the `pi` child process's own config load (see `src/pi-extension-entry.ts`), not just `cli.ts`'s own process.
+
+| Input | CLI flag | Default | Description |
+|---|---|---|---|
+| `provider` | `--provider` | *(unset)* | Provider passed to `pi`'s `--provider` flag (e.g. `anthropic`, `openrouter`, `openai`). Leave unset to let `model` (or pi's own default) determine the provider. |
+| `model` | `--model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. When `provider` is set to `openrouter`, use a bare OpenRouter model id (e.g. `z-ai/glm-latest`, `anthropic/claude-sonnet-4.5`) — see `pi --list-models openrouter`. |
+| `thinking` | `--thinking` | *(unset)* | Reasoning effort passed to `pi`'s `--thinking` flag (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Unset lets `pi` use its own default rather than forcing a level on every run. |
+| `test-command` | *(env only, `VETTE_TEST_COMMAND`)* | **required** | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Missing or invalid is a hard configuration error. |
+| `fail-on` | `--fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
+| `post-severities` | `--post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
+| `api-key` | *(env only, `PI_API_KEY`)* | *(unset)* | API key forwarded to the `pi` child process via the target provider's own env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc — see `resolveApiKeyEnvVar` in `src/run-review.ts`), never argv, so it doesn't appear in `ps`/`/proc/<pid>/cmdline`. Falls back to pi's `--api-key` flag only for a provider with no known env var mapping (e.g. a custom provider). Leave unset to let pi auto-detect credentials on its own. |
+| `github-token` | *(env only, `GH_TOKEN`)* | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
+| `max-test-command-calls` | *(env only)* | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
+
+**Migrating to v2:** `test-command` is now a required input — a run with no `test-command` set fails with a configuration error instead of silently falling back to suggestion-only mode. If you were relying on the old unset/suggest-only default, set `test-command` explicitly to your test invocation (e.g. `npm test`).
 
 ## Finding schema
 
