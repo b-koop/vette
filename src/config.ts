@@ -66,12 +66,15 @@ export function parsePostSeverities(raw: string): Set<PostSeverity> {
 /**
  * Loads the parts of Config that are safe and sensible to source from the
  * environment: secrets (apiKey, githubToken), which should never appear in
- * process argv (visible via `ps`/`/proc`), and maxTestCommandCalls, a minor
- * operational knob. Everything else (provider, model, testCommand, failOn,
- * postSeverities, thinking) is deliberately NOT read here — those are set
- * only via CLI arguments in cli.ts, each with its own fixed default below,
- * so `vette-review --help` is the single source of truth for how to
- * configure a run rather than a mix of flags and implicit env lookups.
+ * process argv (visible via `ps`/`/proc`); maxTestCommandCalls, a minor
+ * operational knob; and testCommand, which must reach the `pi` child
+ * process's own loadConfig() call (see pi-extension-entry.ts) and so can't
+ * be a CLI-arg-only value the way provider/model/thinking are. Everything
+ * else (provider, model, failOn, postSeverities, thinking) is deliberately
+ * NOT read here — those are set only via CLI arguments in cli.ts, each with
+ * its own fixed default below, so `vette-review --help` is the single
+ * source of truth for how to configure a run rather than a mix of flags and
+ * implicit env lookups.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");
@@ -83,12 +86,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError(`Invalid max-test-command-calls configuration: "${rawMaxCalls}"`);
   }
 
+  const rawTestCommand = env.VETTE_TEST_COMMAND ?? readEnvOrInput(env, "test-command");
+  if (rawTestCommand === undefined) {
+    throw new ConfigError(
+      "test-command is required (set the action's `test-command` input, or VETTE_TEST_COMMAND when running the CLI directly).",
+    );
+  }
+  validateTestCommand(rawTestCommand);
+
   return {
     provider: undefined,
     model: DEFAULT_MODEL,
     apiKey,
     thinking: undefined,
-    testCommand: undefined,
+    testCommand: rawTestCommand,
     failOn: DEFAULT_FAIL_ON,
     postSeverities: new Set(DEFAULT_POST_SEVERITIES),
     githubToken,

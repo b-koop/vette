@@ -23,9 +23,8 @@ inputs:
     description: >-
       The single allowlisted shell command the review agent may run to validate findings
       against this repository's existing test suite (e.g. "npm test", "bun test", "pytest").
-      Leave empty to disable test execution entirely (suggest-only mode).
-    required: false
-    default: ""
+      Required: the action fails with a configuration error if this is not set.
+    required: true
   fail-on:
     description: "Minimum severity that fails the check: 'critical' or 'none' (never fail the job)."
     required: false
@@ -81,9 +80,12 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        # API keys/tokens only: read from the environment inside cli.ts,
-        # never passed as CLI arguments (which would be visible in process
-        # listings / CI-echoed commands).
+        # API keys/tokens: read from the environment inside cli.ts, never
+        # passed as CLI arguments (which would be visible in process
+        # listings / CI-echoed commands). test-command and
+        # max-test-command-calls are also env-only: they must reach the `pi`
+        # child process's own config load (see src/pi-extension-entry.ts),
+        # so they can't be CLI-arg-only the way provider/model/thinking are.
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_MAX_TEST_COMMAND_CALLS: ${{ inputs.max-test-command-calls }}
@@ -93,13 +95,13 @@ runs:
         VETTE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         VETTE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         VETTE_PR_NUMBER: ${{ github.event.pull_request.number }}
+        VETTE_TEST_COMMAND: ${{ inputs.test-command }}
         # Everything else below is passed to cli.js as an actual --flag
         # argument by scripts/run.sh, not read back out of an env var by
         # cli.ts — see src/cli.ts --help.
         VETTE_PROVIDER: ${{ inputs.provider }}
         VETTE_MODEL: ${{ inputs.model }}
         VETTE_THINKING: ${{ inputs.thinking }}
-        VETTE_TEST_COMMAND: ${{ inputs.test-command }}
         VETTE_FAIL_ON: ${{ inputs.fail-on }}
         VETTE_POST_SEVERITIES: ${{ inputs.post-severities }}
       run: ${{ github.action_path }}/scripts/run.sh

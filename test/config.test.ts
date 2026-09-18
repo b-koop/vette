@@ -15,12 +15,12 @@ function envWith(overrides: Record<string, string>): NodeJS.ProcessEnv {
 }
 
 describe("loadConfig", () => {
-  test("uses fixed defaults when nothing is set", () => {
-    const config = loadConfig(envWith({}));
+  test("uses fixed defaults when nothing but test-command is set", () => {
+    const config = loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test" }));
     expect(config.provider).toBeUndefined();
     expect(config.model).toBe("anthropic/claude-sonnet-5");
     expect(config.apiKey).toBeUndefined();
-    expect(config.testCommand).toBeUndefined();
+    expect(config.testCommand).toBe("npm test");
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
     expect(config.maxTestCommandCalls).toBe(5);
@@ -29,19 +29,18 @@ describe("loadConfig", () => {
     expect(config.thinking).toBeUndefined();
   });
 
-  test("provider, model, thinking, testCommand, failOn, and postSeverities are not env/input-driven", () => {
+  test("provider, model, thinking, failOn, and postSeverities are not env/input-driven", () => {
     // These are set only via CLI arguments in cli.ts (see --help); loadConfig
     // always returns its fixed defaults for them regardless of env.
     const config = loadConfig(
       envWith({
+        VETTE_TEST_COMMAND: "npm test",
         INPUT_PROVIDER: "openrouter",
         PI_PROVIDER: "openrouter",
         INPUT_MODEL: "z-ai/glm-latest",
         PI_MODEL: "z-ai/glm-latest",
         INPUT_THINKING: "high",
         VETTE_THINKING: "high",
-        INPUT_TEST_COMMAND: "npm test",
-        VETTE_TEST_COMMAND: "npm test",
         INPUT_FAIL_ON: "none",
         VETTE_FAIL_ON: "none",
         INPUT_POST_SEVERITIES: "critical",
@@ -51,23 +50,39 @@ describe("loadConfig", () => {
     expect(config.provider).toBeUndefined();
     expect(config.model).toBe("anthropic/claude-sonnet-5");
     expect(config.thinking).toBeUndefined();
-    expect(config.testCommand).toBeUndefined();
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
   });
 
+  test("reads testCommand from env/input, required so that it also reaches the pi child process's own config load", () => {
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test" })).testCommand).toBe("npm test");
+    expect(loadConfig(envWith({ INPUT_TEST_COMMAND: "bun test" })).testCommand).toBe("bun test");
+  });
+
+  test("hard-errors when test-command is missing", () => {
+    expect(() => loadConfig(envWith({}))).toThrow(ConfigError);
+  });
+
+  test("hard-errors when test-command is invalid", () => {
+    expect(() => loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test && rm -rf ." }))).toThrow(ConfigError);
+  });
+
   test("reads apiKey from env only (never a CLI argument, to avoid secrets in process listings)", () => {
-    expect(loadConfig(envWith({ INPUT_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
-    expect(loadConfig(envWith({ PI_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", INPUT_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", PI_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
   });
 
   test("prefers GH_TOKEN then GITHUB_TOKEN for github token", () => {
-    expect(loadConfig(envWith({ GH_TOKEN: "a", GITHUB_TOKEN: "b" })).githubToken).toBe("a");
-    expect(loadConfig(envWith({ GITHUB_TOKEN: "b" })).githubToken).toBe("b");
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", GH_TOKEN: "a", GITHUB_TOKEN: "b" })).githubToken).toBe(
+      "a",
+    );
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", GITHUB_TOKEN: "b" })).githubToken).toBe("b");
   });
 
   test("rejects a non-numeric max-test-command-calls", () => {
-    expect(() => loadConfig(envWith({ VETTE_MAX_TEST_COMMAND_CALLS: "abc" }))).toThrow(ConfigError);
+    expect(() =>
+      loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", VETTE_MAX_TEST_COMMAND_CALLS: "abc" })),
+    ).toThrow(ConfigError);
   });
 });
 

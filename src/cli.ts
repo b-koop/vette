@@ -6,7 +6,6 @@ import {
   ConfigError,
   isValidThinkingLevel,
   isValidFailOn,
-  validateTestCommand,
   parsePostSeverities,
   ALLOWED_THINKING_LEVELS,
   ALLOWED_FAIL_ON,
@@ -38,13 +37,15 @@ function printUsage(exitCode: number): never {
       "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
       "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
       `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: unset (pi's own default; --thinking is only passed to pi when this is set).`,
-      "  --test-command <cmd>     The single allowlisted shell command the agent may run to validate findings. Default: unset (suggest-only).",
       `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
       "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",
       "  --help",
       "",
       "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
       "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
+      "",
+      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required: it must reach the",
+      "pi child process's own config load, so it cannot be a CLI-only flag. Configuration fails with no test-command set.",
     ].join("\n"),
   );
   process.exit(exitCode);
@@ -62,7 +63,6 @@ async function main(): Promise<void> {
   const providerArg = getArgValue("--provider");
   const modelArg = getArgValue("--model");
   const thinkingArg = getArgValue("--thinking");
-  const testCommandArg = getArgValue("--test-command");
   const failOnArg = getArgValue("--fail-on");
   const postSeveritiesArg = getArgValue("--post-severities");
 
@@ -87,9 +87,6 @@ async function main(): Promise<void> {
   let config;
   try {
     config = loadConfig();
-    if (testCommandArg !== undefined) {
-      validateTestCommand(testCommandArg);
-    }
   } catch (err) {
     if (err instanceof ConfigError) {
       console.error(`Configuration error: ${err.message}`);
@@ -101,7 +98,6 @@ async function main(): Promise<void> {
   if (providerArg !== undefined) config.provider = providerArg;
   if (modelArg !== undefined) config.model = modelArg;
   if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) config.thinking = thinkingArg;
-  if (testCommandArg !== undefined) config.testCommand = testCommandArg;
   if (failOnArg !== undefined && isValidFailOn(failOnArg)) config.failOn = failOnArg;
   if (postSeveritiesArg !== undefined) config.postSeverities = parsePostSeverities(postSeveritiesArg);
 
