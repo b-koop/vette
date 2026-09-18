@@ -1,9 +1,13 @@
 name: Self review
 
-# Dogfoods this action against its own pull requests. Uses `pull_request`
-# (not `pull_request_target`) so PRs from forks never receive
-# ANTHROPIC_API_KEY / GITHUB_TOKEN — see examples/consumer-workflow.yml for
-# the guardrail this relies on.
+# Dogfoods this action against its own pull requests, via OpenRouter. Uses
+# `pull_request` (not `pull_request_target`) so PRs from forks never
+# receive OPENROUTER_API_KEY / GITHUB_TOKEN — see
+# examples/consumer-workflow.yml for the guardrail this relies on.
+#
+# Requires an OPENROUTER_API_KEY repo secret (Settings > Secrets and
+# variables > Actions) to actually produce findings; without it the run
+# will fail once it reaches the pi CLI call.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -22,7 +26,9 @@ jobs:
 
       - uses: ./
         with:
+          provider: openrouter
+          model: "z-ai/glm-latest"
           test-command: "bun test"
           fail-on: "critical"
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
