@@ -12,7 +12,7 @@ export type ReviewInput = {
 
 export type ReviewRunResult =
   | { status: "empty-diff" }
-  | { status: "malformed-output"; stderr: string }
+  | { status: "malformed-output"; stderr: string; piExitStatus: number; spawnError: string | undefined; stdoutPreview: string }
   | { status: "success"; report: ReviewReport; exitCode: number };
 
 export function listChangedFilesFromGit(baseSha: string, headSha: string): string[] {
@@ -37,7 +37,9 @@ export function computeDiff(baseSha: string, headSha: string): string {
  * bundled extension entry point to enforce JSON-only output and gate tool
  * access. Returns the raw stdout text for the caller to parse/validate.
  */
-function invokePi(diff: string, config: Config, extensionPath: string): { stdout: string; stderr: string; status: number } {
+type InvokePiResult = { stdout: string; stderr: string; status: number; spawnError: string | undefined };
+
+function invokePi(diff: string, config: Config, extensionPath: string): InvokePiResult {
   const args = [
     "-p",
     "Perform a code review on the following git diff. Return ONLY JSON matching the required schema.",
@@ -73,7 +75,12 @@ function invokePi(diff: string, config: Config, extensionPath: string): { stdout
     },
   );
 
-  return { stdout: res.stdout ?? "", stderr: res.stderr ?? "", status: res.status ?? 1 };
+  return {
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+    status: res.status ?? 1,
+    spawnError: res.error ? `${res.error.name}: ${res.error.message}` : undefined,
+  };
 }
 
 export async function runReviewOnce(
@@ -87,14 +94,14 @@ export async function runReviewOnce(
   }
 
   const diff = computeDiff(input.baseSha, input.headSha);
-  const { stdout, stderr } = invokePi(diff, config, extensionPath);
+  const { stdout, stderr, status: piExitStatus, spawnError } = invokePi(diff, config, extensionPath);
 
   try {
     const report = parseAndValidateReviewReport(stdout);
     const exitCode = report.findings.some((f) => f.severity === "critical") ? 4 : 0;
     return { status: "success", report, exitCode };
   } catch {
-    return { status: "malformed-output", stderr };
+    return { status: "malformed-output", stderr, piExitStatus, spawnError, stdoutPreview: stdout.slice(0, 8000) };
   }
 }
 

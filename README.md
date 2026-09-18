@@ -10,7 +10,7 @@ A GitHub Action that reviews a pull request's diff with an AI reviewer (via the 
    - blocks all write/edit access and all shell execution except one exact, configured test command,
    - sets the process exit code based on whether any `critical` finding was found.
 3. Validates the JSON report (fail-closed: malformed output is a hard error, not a best-effort parse).
-4. Posts (or updates, on re-push) one summary comment on the PR with each finding's severity, location, suggested test name, and test code.
+4. Posts each finding with a `file`/`line` as an inline PR review comment on that exact diff line (falling back to the summary comment if GitHub rejects the line as outside the diff), and posts one summary comment with severity counts plus any findings without a specific location — all updated in place, not duplicated, on re-push.
 5. Fails the check if `fail-on: critical` (the default) and any finding is `critical`.
 
 ## Usage
@@ -92,7 +92,7 @@ This project draws on a richer aspirational design (see prior art at a sibling `
 - Three-tier severity (`blocker`/`concern`/`suggestion`) with per-lane and aggregate threshold precedence.
 - Base-vs-head config-trust switching.
 - Agent-authored throwaway test files (v1 keeps `write`/`edit` fully blocked).
-- Inline per-line PR review comments (v1 posts one summary comment; LLM-reported line numbers are too fragile to map onto diff hunks reliably yet).
+- Deeper diff-hunk-aware line mapping — v1 relies on the model reporting a plausible new-file line number and lets GitHub's own API reject placements outside the diff, falling back those findings to the summary comment rather than pre-validating locally.
 
 ## Development
 

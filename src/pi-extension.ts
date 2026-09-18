@@ -45,6 +45,10 @@ export const REVIEW_DIRECTIVE_TEMPLATE = (opts: ExtensionOptions): string =>
     "",
     "Rules:",
     '- Every finding MUST include a "test" object. Do not report a finding without one.',
+    '- Always include "file" and "line" when the finding is about a specific location, so it can be posted ' +
+      "as an inline comment on that exact diff line. \"line\" must be the line number in the file's new " +
+      "content (the + side of the diff) that the finding is about — not a line offset within the diff hunk " +
+      "itself. Only omit file/line for a finding about the change as a whole with no single best location.",
     opts.testCommand
       ? `- You have exactly one test-execution tool available. Its command is fixed: \`${opts.testCommand}\`. ` +
         "You may not change it, add arguments, or chain it with other commands."

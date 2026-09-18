@@ -8,7 +8,7 @@ set -euo pipefail
 # still know via $ACTION_DIR).
 ACTION_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-: "${VETTE_WORKSPACE:?VETTE_WORKSPACE must be set to the consuming repo's checkout path}"
+: "${VETTE_WORKSPACE:?VETTE_WORKSPACE must be set to the consuming repo checkout path}"
 : "${VETTE_REPOSITORY:?VETTE_REPOSITORY must be set to owner/repo}"
 : "${VETTE_BASE_SHA:?VETTE_BASE_SHA must be set (github.event.pull_request.base.sha)}"
 : "${VETTE_HEAD_SHA:?VETTE_HEAD_SHA must be set (github.event.pull_request.head.sha)}"
