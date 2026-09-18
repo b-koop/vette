@@ -51,9 +51,11 @@ Every input below except `api-key`, `github-token`, `test-command`, and `max-tes
 | `test-command` | *(env only, `VETTE_TEST_COMMAND`)* | **required** | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Missing or invalid is a hard configuration error. |
 | `fail-on` | `--fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
 | `post-severities` | `--post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
-| `api-key` | *(env only, `PI_API_KEY`)* | *(unset)* | API key passed to `pi`'s `--api-key` flag. Leave unset to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
+| `api-key` | *(env only, `PI_API_KEY`)* | *(unset)* | API key forwarded to the `pi` child process as an env var (never argv, so it doesn't appear in `ps`/`/proc/<pid>/cmdline`). Leave unset to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
 | `github-token` | *(env only, `GH_TOKEN`)* | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
 | `max-test-command-calls` | *(env only)* | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
+
+**Migrating to v2:** `test-command` is now a required input — a run with no `test-command` set fails with a configuration error instead of silently falling back to suggestion-only mode. If you were relying on the old unset/suggest-only default, set `test-command` explicitly to your test invocation (e.g. `npm test`).
 
 ## Finding schema
 

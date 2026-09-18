@@ -55,12 +55,18 @@ export function validateTestCommand(value: string): void {
 }
 
 export function parsePostSeverities(raw: string): Set<PostSeverity> {
-  return new Set(
+  const severities = new Set(
     raw
       .split(",")
       .map((s) => s.trim())
       .filter((s): s is PostSeverity => s === "critical" || s === "non-critical"),
   );
+  if (severities.size === 0) {
+    throw new ConfigError(
+      `Invalid post-severities configuration: "${raw}" (must be a comma-separated list of "critical" and/or "non-critical")`,
+    );
+  }
+  return severities;
 }
 
 /**

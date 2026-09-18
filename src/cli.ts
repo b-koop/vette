@@ -99,7 +99,17 @@ async function main(): Promise<void> {
   if (modelArg !== undefined) config.model = modelArg;
   if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) config.thinking = thinkingArg;
   if (failOnArg !== undefined && isValidFailOn(failOnArg)) config.failOn = failOnArg;
-  if (postSeveritiesArg !== undefined) config.postSeverities = parsePostSeverities(postSeveritiesArg);
+  if (postSeveritiesArg !== undefined) {
+    try {
+      config.postSeverities = parsePostSeverities(postSeveritiesArg);
+    } catch (err) {
+      if (err instanceof ConfigError) {
+        console.error(`Configuration error: ${err.message}`);
+        process.exit(2);
+      }
+      throw err;
+    }
+  }
 
   const extensionPath = path.join(__dirname, "pi-extension-entry.js");
   const result = await runReviewOnce(

@@ -39,7 +39,12 @@ export function computeDiff(baseSha: string, headSha: string): string {
  */
 type InvokePiResult = { stdout: string; stderr: string; status: number; spawnError: string | undefined };
 
-function invokePi(diff: string, config: Config, extensionPath: string): InvokePiResult {
+export function invokePi(
+  diff: string,
+  config: Config,
+  extensionPath: string,
+  envOverride: NodeJS.ProcessEnv = {},
+): InvokePiResult {
   const args = [
     "-p",
     "Perform a code review on the following git diff. Return ONLY JSON matching the required schema.",
@@ -56,9 +61,6 @@ function invokePi(diff: string, config: Config, extensionPath: string): InvokePi
   if (config.provider) {
     args.push("--provider", config.provider);
   }
-  if (config.apiKey) {
-    args.push("--api-key", config.apiKey);
-  }
   if (config.thinking) {
     args.push("--thinking", config.thinking);
   }
@@ -72,8 +74,12 @@ function invokePi(diff: string, config: Config, extensionPath: string): InvokePi
       maxBuffer: 50 * 1024 * 1024,
       env: {
         ...process.env,
+        ...envOverride,
         PI_TELEMETRY: "0",
         PI_OFFLINE: "1",
+        // Forwarded via env, never argv: argv is visible to any other
+        // process on the runner via `ps`/`/proc/<pid>/cmdline`.
+        ...(config.apiKey ? { PI_API_KEY: config.apiKey } : {}),
       },
     },
   );

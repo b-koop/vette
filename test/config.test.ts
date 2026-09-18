@@ -126,7 +126,13 @@ describe("parsePostSeverities", () => {
     expect(parsePostSeverities("critical,non-critical")).toEqual(new Set(["critical", "non-critical"]));
   });
 
-  test("drops unknown values", () => {
+  test("drops unknown values but keeps any valid ones", () => {
     expect(parsePostSeverities("critical,bogus")).toEqual(new Set(["critical"]));
+  });
+
+  test("throws when no valid severity remains", () => {
+    expect(() => parsePostSeverities("bogus")).toThrow(ConfigError);
+    expect(() => parsePostSeverities("critcial")).toThrow(ConfigError);
+    expect(() => parsePostSeverities("")).toThrow(ConfigError);
   });
 });
