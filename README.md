@@ -25,13 +25,27 @@ See [`examples/consumer-workflow.yml`](./examples/consumer-workflow.yml) for a c
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
+To use OpenRouter instead of Anthropic directly:
+
+```yaml
+- uses: <owner>/review@v1
+  with:
+    provider: openrouter
+    model: z-ai/glm-latest
+    test-command: "npm test"
+  env:
+    OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
 **Use `pull_request`, not `pull_request_target`.** With `pull_request`, GitHub withholds secrets from fork-originated runs by default, so fork PRs get reviewed without credentials rather than with elevated ones. Reviewing forks safely needs a fork-trust design this action doesn't implement yet (see below).
 
 ### Inputs
 
 | Input | Default | Description |
 |---|---|---|
-| `model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. |
+| `provider` | *(empty)* | Provider passed to `pi`'s `--provider` flag (e.g. `anthropic`, `openrouter`, `openai`). Optional — leave empty to let `model` (or pi's own default) determine the provider. |
+| `model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. When `provider` is set to `openrouter`, use a bare OpenRouter model id (e.g. `z-ai/glm-latest`, `anthropic/claude-sonnet-4.5`) — see `pi --list-models openrouter`. |
+| `api-key` | *(empty)* | API key passed to `pi`'s `--api-key` flag. Optional — leave empty to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
 | `test-command` | *(empty)* | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Empty disables execution — findings are suggestion-only. |
 | `fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
 | `post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |

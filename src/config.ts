@@ -3,7 +3,9 @@ import { validateConfiguredTestCommand } from "./test-command-allowlist.js";
 export type FailOn = "critical" | "none";
 
 export type Config = {
+  provider: string | undefined;
   model: string;
+  apiKey: string | undefined;
   testCommand: string | undefined;
   failOn: FailOn;
   postSeverities: Set<"critical" | "non-critical">;
@@ -24,10 +26,14 @@ function readEnvOrInput(env: NodeJS.ProcessEnv, name: string): string | undefine
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const provider = env.PI_PROVIDER ?? readEnvOrInput(env, "provider");
+
   const model =
     env.PI_MODEL ??
     readEnvOrInput(env, "model") ??
     "anthropic/claude-sonnet-5";
+
+  const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");
 
   const rawTestCommand = env.VETTE_TEST_COMMAND ?? readEnvOrInput(env, "test-command");
   let testCommand: string | undefined;
@@ -62,5 +68,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError(`Invalid max-test-command-calls configuration: "${rawMaxCalls}"`);
   }
 
-  return { model, testCommand, failOn, postSeverities, githubToken, maxTestCommandCalls };
+  return { provider, model, apiKey, testCommand, failOn, postSeverities, githubToken, maxTestCommandCalls };
 }

@@ -38,21 +38,29 @@ export function computeDiff(baseSha: string, headSha: string): string {
  * access. Returns the raw stdout text for the caller to parse/validate.
  */
 function invokePi(diff: string, config: Config, extensionPath: string): { stdout: string; stderr: string; status: number } {
+  const args = [
+    "-p",
+    "Perform a code review on the following git diff. Return ONLY JSON matching the required schema.",
+    "-e",
+    extensionPath,
+    "--tools",
+    "read,grep,find,bash",
+    "--no-session",
+    "--approve",
+    "--no-context-files",
+    "--model",
+    config.model,
+  ];
+  if (config.provider) {
+    args.push("--provider", config.provider);
+  }
+  if (config.apiKey) {
+    args.push("--api-key", config.apiKey);
+  }
+
   const res = spawnSync(
     "pi",
-    [
-      "-p",
-      "Perform a code review on the following git diff. Return ONLY JSON matching the required schema.",
-      "-e",
-      extensionPath,
-      "--tools",
-      "read,grep,find,bash",
-      "--no-session",
-      "--approve",
-      "--no-context-files",
-      "--model",
-      config.model,
-    ],
+    args,
     {
       input: diff,
       encoding: "utf8",
