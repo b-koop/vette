@@ -64,8 +64,21 @@ async function main(): Promise<void> {
   }
 
   if (result.status === "malformed-output") {
-    console.error("Review agent produced malformed output:");
-    console.error(result.stderr);
+    console.error(`Review agent produced malformed output (pi exit status: ${result.piExitStatus}):`);
+    if (result.spawnError) {
+      console.error(`Failed to launch pi: ${result.spawnError}`);
+    }
+    if (result.stderr) {
+      console.error("--- pi stderr ---");
+      console.error(result.stderr);
+    }
+    if (result.stdoutPreview) {
+      console.error("--- pi stdout (first 2000 chars) ---");
+      console.error(result.stdoutPreview);
+    }
+    if (!result.spawnError && !result.stderr && !result.stdoutPreview) {
+      console.error("pi produced no output on stdout or stderr and no spawn error was captured.");
+    }
     process.exit(3);
   }
 
