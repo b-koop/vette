@@ -101,7 +101,7 @@ export async function runReviewOnce(
     const exitCode = report.findings.some((f) => f.severity === "critical") ? 4 : 0;
     return { status: "success", report, exitCode };
   } catch {
-    return { status: "malformed-output", stderr, piExitStatus, spawnError, stdoutPreview: stdout.slice(0, 2000) };
+    return { status: "malformed-output", stderr, piExitStatus, spawnError, stdoutPreview: stdout.slice(0, 8000) };
   }
 }
 

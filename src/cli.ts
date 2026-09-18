@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       console.error(result.stderr);
     }
     if (result.stdoutPreview) {
-      console.error("--- pi stdout (first 2000 chars) ---");
+      console.error("--- pi stdout (first 8000 chars) ---");
       console.error(result.stdoutPreview);
     }
     if (!result.spawnError && !result.stderr && !result.stdoutPreview) {
@@ -87,14 +87,15 @@ async function main(): Promise<void> {
   if (prArg && config.githubToken && config.failOn !== undefined) {
     const [owner, repo] = repository.split("/");
     if (owner && repo) {
-      const { action } = await postOrUpdateReviewComment({
+      const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({
         owner,
         repo,
         prNumber: Number(prArg),
+        headSha,
         report: result.report,
         postSeverities: config.postSeverities,
       });
-      console.error(`PR comment ${action}.`);
+      console.error(`PR comment ${action}. ${inlinePosted} finding(s) posted inline, ${summaryOnly} in the summary.`);
     }
   }
 
