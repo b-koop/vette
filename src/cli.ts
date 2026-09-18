@@ -37,7 +37,7 @@ function printUsage(exitCode: number): never {
       "  --pr <number>            Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
       "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
       "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
-      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: medium.`,
+      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: unset (pi's own default; --thinking is only passed to pi when this is set).`,
       "  --test-command <cmd>     The single allowlisted shell command the agent may run to validate findings. Default: unset (suggest-only).",
       `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
       "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",

@@ -52,14 +52,15 @@ function invokePi(diff: string, config: Config, extensionPath: string): InvokePi
     "--no-context-files",
     "--model",
     config.model,
-    "--thinking",
-    config.thinking,
   ];
   if (config.provider) {
     args.push("--provider", config.provider);
   }
   if (config.apiKey) {
     args.push("--api-key", config.apiKey);
+  }
+  if (config.thinking) {
+    args.push("--thinking", config.thinking);
   }
 
   const res = spawnSync(

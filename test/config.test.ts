@@ -24,7 +24,9 @@ describe("loadConfig", () => {
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
     expect(config.maxTestCommandCalls).toBe(5);
-    expect(config.thinking).toBe("medium");
+    // Unset, not "medium": --thinking is only passed to pi when the caller
+    // explicitly asks for a level, so an unconfigured run doesn't force one.
+    expect(config.thinking).toBeUndefined();
   });
 
   test("provider, model, thinking, testCommand, failOn, and postSeverities are not env/input-driven", () => {
@@ -48,7 +50,7 @@ describe("loadConfig", () => {
     );
     expect(config.provider).toBeUndefined();
     expect(config.model).toBe("anthropic/claude-sonnet-5");
-    expect(config.thinking).toBe("medium");
+    expect(config.thinking).toBeUndefined();
     expect(config.testCommand).toBeUndefined();
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));

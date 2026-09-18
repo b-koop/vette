@@ -8,7 +8,6 @@ export type ThinkingLevel = (typeof ALLOWED_THINKING_LEVELS)[number];
 
 export const ALLOWED_FAIL_ON = ["critical", "none"] as const;
 export const DEFAULT_MODEL = "anthropic/claude-sonnet-5";
-export const DEFAULT_THINKING: ThinkingLevel = "medium";
 export const DEFAULT_FAIL_ON: FailOn = "critical";
 export const DEFAULT_POST_SEVERITIES: PostSeverity[] = ["critical", "non-critical"];
 
@@ -16,7 +15,11 @@ export type Config = {
   provider: string | undefined;
   model: string;
   apiKey: string | undefined;
-  thinking: ThinkingLevel;
+  // Unset by default: pi is only invoked with --thinking when the caller
+  // explicitly asks for a level (via --thinking or the `thinking` action
+  // input), so an unconfigured run gets pi's own default behavior rather
+  // than this tool silently forcing "medium" on every invocation.
+  thinking: ThinkingLevel | undefined;
   testCommand: string | undefined;
   failOn: FailOn;
   postSeverities: Set<PostSeverity>;
@@ -84,7 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     provider: undefined,
     model: DEFAULT_MODEL,
     apiKey,
-    thinking: DEFAULT_THINKING,
+    thinking: undefined,
     testCommand: undefined,
     failOn: DEFAULT_FAIL_ON,
     postSeverities: new Set(DEFAULT_POST_SEVERITIES),

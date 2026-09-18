@@ -43,9 +43,11 @@ inputs:
     required: false
     default: "5"
   thinking:
-    description: "Reasoning effort passed to pi's --thinking flag (off, minimal, low, medium, high, xhigh, max)."
+    description: >-
+      Reasoning effort passed to pi's --thinking flag (off, minimal, low, medium, high, xhigh, max).
+      Optional: leave empty to let pi use its own default rather than forcing a level on every run.
     required: false
-    default: "medium"
+    default: ""
 
 outputs:
   result:
