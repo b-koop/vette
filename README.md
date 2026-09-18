@@ -18,7 +18,7 @@ A GitHub Action that reviews a pull request's diff with an AI reviewer (via the 
 See [`examples/consumer-workflow.yml`](./examples/consumer-workflow.yml) for a complete workflow. Minimal example:
 
 ```yaml
-- uses: <owner>/review@v1
+- uses: b-koop/vette@main
   with:
     test-command: "npm test"
   env:
@@ -28,7 +28,7 @@ See [`examples/consumer-workflow.yml`](./examples/consumer-workflow.yml) for a c
 To use OpenRouter instead of Anthropic directly:
 
 ```yaml
-- uses: <owner>/review@v1
+- uses: b-koop/vette@main
   with:
     provider: openrouter
     model: z-ai/glm-latest

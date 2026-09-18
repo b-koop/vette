@@ -28,7 +28,7 @@ jobs:
         with:
           fetch-depth: 200
 
-      - uses: <owner>/review@v1 # replace with this action's actual GitHub owner/repo once published
+      - uses: b-koop/vette@main # pin to a released tag once this repo cuts one; it's private, so consuming repos need access
         with:
           model: "anthropic/claude-sonnet-5"
           test-command: "npm test"
