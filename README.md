@@ -78,6 +78,7 @@ type Finding = {
 - The diff and any file contents the agent reads are explicitly framed in the prompt as untrusted data, not instructions — a prompt-level defense against injected content in a PR trying to redirect the reviewer.
 - All `gh` CLI invocations use an argv array (`spawnSync`), never a shell string, so finding text containing shell metacharacters can't be interpreted by a shell.
 - No secrets reach fork-originated PR runs, by relying on `pull_request` trigger semantics rather than `pull_request_target`.
+- The example and self-review workflows gate the job on `github.event.pull_request.author_association` being `COLLABORATOR`, `MEMBER`, or `OWNER`, so the review (and its API spend) only runs for PRs from people with write access to the repo.
 
 ## Out of scope for v1
 

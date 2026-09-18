@@ -23,6 +23,11 @@ permissions:
 jobs:
   vette-review:
     runs-on: ubuntu-latest
+    # Only run for PRs authored by someone with collaborator (or higher)
+    # access. author_association reflects the PR author's relationship to
+    # the repo, not the actor re-running the workflow, so this can't be
+    # spoofed by re-running someone else's PR.
+    if: contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.pull_request.author_association)
     steps:
       - uses: actions/checkout@v4
         with:
