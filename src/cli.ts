@@ -1,7 +1,16 @@
 #!/usr/bin/env node
 import path from "path";
 import { fileURLToPath } from "url";
-import { loadConfig, ConfigError, isValidThinkingLevel, ALLOWED_THINKING_LEVELS } from "./config.js";
+import {
+  loadConfig,
+  ConfigError,
+  isValidThinkingLevel,
+  isValidFailOn,
+  validateTestCommand,
+  parsePostSeverities,
+  ALLOWED_THINKING_LEVELS,
+  ALLOWED_FAIL_ON,
+} from "./config.js";
 import { runReviewOnce } from "./run-review.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
 
@@ -17,11 +26,25 @@ function printUsage(exitCode: number): never {
   console.error(
     [
       "Usage:",
-      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [--pr <number>] [--thinking <level>]",
+      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [options]",
+      "",
+      "Required:",
+      "  --repository <owner/repo>",
+      "  --baseSha <sha>",
+      "  --headSha <sha>",
+      "",
       "Options:",
-      "  --pr <number>       Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
-      `  --thinking <level>  Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: medium.`,
+      "  --pr <number>            Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
+      "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
+      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: medium.`,
+      "  --test-command <cmd>     The single allowlisted shell command the agent may run to validate findings. Default: unset (suggest-only).",
+      `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
+      "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",
       "  --help",
+      "",
+      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
+      "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
     ].join("\n"),
   );
   process.exit(exitCode);
@@ -36,7 +59,12 @@ async function main(): Promise<void> {
   const baseSha = getArgValue("--baseSha");
   const headSha = getArgValue("--headSha");
   const prArg = getArgValue("--pr");
+  const providerArg = getArgValue("--provider");
+  const modelArg = getArgValue("--model");
   const thinkingArg = getArgValue("--thinking");
+  const testCommandArg = getArgValue("--test-command");
+  const failOnArg = getArgValue("--fail-on");
+  const postSeveritiesArg = getArgValue("--post-severities");
 
   if (!repository || !baseSha || !headSha) {
     printUsage(2);
@@ -49,9 +77,19 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
+  if (failOnArg !== undefined && !isValidFailOn(failOnArg)) {
+    console.error(
+      `Configuration error: invalid --fail-on level "${failOnArg}" (must be one of ${ALLOWED_FAIL_ON.join(", ")})`,
+    );
+    process.exit(2);
+  }
+
   let config;
   try {
     config = loadConfig();
+    if (testCommandArg !== undefined) {
+      validateTestCommand(testCommandArg);
+    }
   } catch (err) {
     if (err instanceof ConfigError) {
       console.error(`Configuration error: ${err.message}`);
@@ -60,9 +98,12 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) {
-    config.thinking = thinkingArg;
-  }
+  if (providerArg !== undefined) config.provider = providerArg;
+  if (modelArg !== undefined) config.model = modelArg;
+  if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) config.thinking = thinkingArg;
+  if (testCommandArg !== undefined) config.testCommand = testCommandArg;
+  if (failOnArg !== undefined && isValidFailOn(failOnArg)) config.failOn = failOnArg;
+  if (postSeveritiesArg !== undefined) config.postSeverities = parsePostSeverities(postSeveritiesArg);
 
   const extensionPath = path.join(__dirname, "pi-extension-entry.js");
   const result = await runReviewOnce(
@@ -97,7 +138,7 @@ async function main(): Promise<void> {
 
   console.log(JSON.stringify(result.report, null, 2));
 
-  if (prArg && config.githubToken && config.failOn !== undefined) {
+  if (prArg && config.githubToken) {
     const [owner, repo] = repository.split("/");
     if (owner && repo) {
       const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({

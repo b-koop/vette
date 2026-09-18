@@ -79,12 +79,10 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        INPUT_PROVIDER: ${{ inputs.provider }}
-        INPUT_MODEL: ${{ inputs.model }}
+        # API keys/tokens only: read from the environment inside cli.ts,
+        # never passed as CLI arguments (which would be visible in process
+        # listings / CI-echoed commands).
         INPUT_API_KEY: ${{ inputs.api-key }}
-        INPUT_TEST_COMMAND: ${{ inputs.test-command }}
-        INPUT_FAIL_ON: ${{ inputs.fail-on }}
-        INPUT_POST_SEVERITIES: ${{ inputs.post-severities }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         INPUT_MAX_TEST_COMMAND_CALLS: ${{ inputs.max-test-command-calls }}
         GH_TOKEN: ${{ inputs.github-token }}
@@ -93,5 +91,13 @@ runs:
         VETTE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         VETTE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         VETTE_PR_NUMBER: ${{ github.event.pull_request.number }}
+        # Everything else below is passed to cli.js as an actual --flag
+        # argument by scripts/run.sh, not read back out of an env var by
+        # cli.ts — see src/cli.ts --help.
+        VETTE_PROVIDER: ${{ inputs.provider }}
+        VETTE_MODEL: ${{ inputs.model }}
         VETTE_THINKING: ${{ inputs.thinking }}
+        VETTE_TEST_COMMAND: ${{ inputs.test-command }}
+        VETTE_FAIL_ON: ${{ inputs.fail-on }}
+        VETTE_POST_SEVERITIES: ${{ inputs.post-severities }}
       run: ${{ github.action_path }}/scripts/run.sh

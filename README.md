@@ -41,17 +41,19 @@ To use OpenRouter instead of Anthropic directly:
 
 ### Inputs
 
-| Input | Default | Description |
-|---|---|---|
-| `provider` | *(empty)* | Provider passed to `pi`'s `--provider` flag (e.g. `anthropic`, `openrouter`, `openai`). Optional — leave empty to let `model` (or pi's own default) determine the provider. |
-| `model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. When `provider` is set to `openrouter`, use a bare OpenRouter model id (e.g. `z-ai/glm-latest`, `anthropic/claude-sonnet-4.5`) — see `pi --list-models openrouter`. |
-| `api-key` | *(empty)* | API key passed to `pi`'s `--api-key` flag. Optional — leave empty to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
-| `test-command` | *(empty)* | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Empty disables execution — findings are suggestion-only. |
-| `fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
-| `post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
-| `github-token` | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
-| `max-test-command-calls` | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
-| `thinking` | `medium` | Reasoning effort passed to `pi`'s `--thinking` flag (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Unlike the other inputs above, this is threaded through as a `--thinking` argument to the CLI rather than read from an env var inside it — see `vette-review --help`. |
+Every input below except `api-key`, `github-token`, and `max-test-command-calls` is threaded through to `cli.ts` as an actual `--flag` argument by `scripts/run.sh` — `cli.ts` never reads them back out of an env var itself (`vette-review --help` is the single source of truth for the CLI contract). `api-key` and `github-token` are the deliberate exception: secrets are read from the environment only, and are never accepted as CLI arguments, since process arguments are visible in process listings and CI-echoed commands.
+
+| Input | CLI flag | Default | Description |
+|---|---|---|---|
+| `provider` | `--provider` | *(unset)* | Provider passed to `pi`'s `--provider` flag (e.g. `anthropic`, `openrouter`, `openai`). Leave unset to let `model` (or pi's own default) determine the provider. |
+| `model` | `--model` | `anthropic/claude-sonnet-5` | Model passed to `pi`. When `provider` is set to `openrouter`, use a bare OpenRouter model id (e.g. `z-ai/glm-latest`, `anthropic/claude-sonnet-4.5`) — see `pi --list-models openrouter`. |
+| `thinking` | `--thinking` | `medium` | Reasoning effort passed to `pi`'s `--thinking` flag (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). |
+| `test-command` | `--test-command` | *(unset)* | The single allowlisted shell command the agent may run to validate findings against this repo's existing tests (e.g. `npm test`, `bun test`, `pytest`). Unset disables execution — findings are suggestion-only. |
+| `fail-on` | `--fail-on` | `critical` | `critical` fails the job on any critical finding; `none` never fails. |
+| `post-severities` | `--post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
+| `api-key` | *(env only, `PI_API_KEY`)* | *(unset)* | API key passed to `pi`'s `--api-key` flag. Leave unset to let pi auto-detect credentials from the provider's standard env var (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, etc). |
+| `github-token` | *(env only, `GH_TOKEN`)* | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
+| `max-test-command-calls` | *(env only)* | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
 
 ## Finding schema
 

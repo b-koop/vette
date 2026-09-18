@@ -1,12 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { loadConfig, ConfigError, isValidThinkingLevel, ALLOWED_THINKING_LEVELS } from "../src/config.js";
+import {
+  loadConfig,
+  ConfigError,
+  isValidThinkingLevel,
+  isValidFailOn,
+  validateTestCommand,
+  parsePostSeverities,
+  ALLOWED_THINKING_LEVELS,
+  ALLOWED_FAIL_ON,
+} from "../src/config.js";
 
 function envWith(overrides: Record<string, string>): NodeJS.ProcessEnv {
   return { ...overrides } as NodeJS.ProcessEnv;
 }
 
 describe("loadConfig", () => {
-  test("uses defaults when nothing is set", () => {
+  test("uses fixed defaults when nothing is set", () => {
     const config = loadConfig(envWith({}));
     expect(config.provider).toBeUndefined();
     expect(config.model).toBe("anthropic/claude-sonnet-5");
@@ -18,51 +27,36 @@ describe("loadConfig", () => {
     expect(config.thinking).toBe("medium");
   });
 
-  test("thinking is not env/input-driven — it is set only via the --thinking CLI arg in cli.ts", () => {
-    // Deliberately does NOT read INPUT_THINKING/PI_THINKING/VETTE_THINKING:
-    // loadConfig always defaults it to "medium" regardless of env.
-    const config = loadConfig(envWith({ INPUT_THINKING: "high", PI_THINKING: "high", VETTE_THINKING: "high" }));
-    expect(config.thinking).toBe("medium");
-  });
-
-  test("reads provider and api-key from INPUT_ style env vars", () => {
+  test("provider, model, thinking, testCommand, failOn, and postSeverities are not env/input-driven", () => {
+    // These are set only via CLI arguments in cli.ts (see --help); loadConfig
+    // always returns its fixed defaults for them regardless of env.
     const config = loadConfig(
-      envWith({ INPUT_PROVIDER: "openrouter", INPUT_MODEL: "z-ai/glm-latest", INPUT_API_KEY: "sk-or-test" }),
+      envWith({
+        INPUT_PROVIDER: "openrouter",
+        PI_PROVIDER: "openrouter",
+        INPUT_MODEL: "z-ai/glm-latest",
+        PI_MODEL: "z-ai/glm-latest",
+        INPUT_THINKING: "high",
+        VETTE_THINKING: "high",
+        INPUT_TEST_COMMAND: "npm test",
+        VETTE_TEST_COMMAND: "npm test",
+        INPUT_FAIL_ON: "none",
+        VETTE_FAIL_ON: "none",
+        INPUT_POST_SEVERITIES: "critical",
+        VETTE_POST_SEVERITIES: "critical",
+      }),
     );
-    expect(config.provider).toBe("openrouter");
-    expect(config.model).toBe("z-ai/glm-latest");
-    expect(config.apiKey).toBe("sk-or-test");
+    expect(config.provider).toBeUndefined();
+    expect(config.model).toBe("anthropic/claude-sonnet-5");
+    expect(config.thinking).toBe("medium");
+    expect(config.testCommand).toBeUndefined();
+    expect(config.failOn).toBe("critical");
+    expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
   });
 
-  test("reads provider and api-key from plain env vars for local invocation", () => {
-    const config = loadConfig(envWith({ PI_PROVIDER: "openrouter", PI_API_KEY: "sk-or-test" }));
-    expect(config.provider).toBe("openrouter");
-    expect(config.apiKey).toBe("sk-or-test");
-  });
-
-  test("reads INPUT_ style env vars from GitHub Actions", () => {
-    const config = loadConfig(envWith({ INPUT_MODEL: "openai/gpt-5", INPUT_TEST_COMMAND: "npm test" }));
-    expect(config.model).toBe("openai/gpt-5");
-    expect(config.testCommand).toBe("npm test");
-  });
-
-  test("reads plain env vars for local invocation", () => {
-    const config = loadConfig(envWith({ PI_MODEL: "local/model", VETTE_TEST_COMMAND: "bun test" }));
-    expect(config.model).toBe("local/model");
-    expect(config.testCommand).toBe("bun test");
-  });
-
-  test("rejects an unsafe test command", () => {
-    expect(() => loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test && rm -rf ." }))).toThrow(ConfigError);
-  });
-
-  test("rejects an invalid fail-on value", () => {
-    expect(() => loadConfig(envWith({ VETTE_FAIL_ON: "blocker" }))).toThrow(ConfigError);
-  });
-
-  test("parses postSeverities into a set, dropping unknown values", () => {
-    const config = loadConfig(envWith({ VETTE_POST_SEVERITIES: "critical,bogus" }));
-    expect(config.postSeverities).toEqual(new Set(["critical"]));
+  test("reads apiKey from env only (never a CLI argument, to avoid secrets in process listings)", () => {
+    expect(loadConfig(envWith({ INPUT_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
+    expect(loadConfig(envWith({ PI_API_KEY: "sk-test" })).apiKey).toBe("sk-test");
   });
 
   test("prefers GH_TOKEN then GITHUB_TOKEN for github token", () => {
@@ -85,5 +79,37 @@ describe("isValidThinkingLevel", () => {
   test("rejects an unknown level", () => {
     expect(isValidThinkingLevel("ultra")).toBe(false);
     expect(isValidThinkingLevel("")).toBe(false);
+  });
+});
+
+describe("isValidFailOn", () => {
+  test("accepts every documented level", () => {
+    for (const level of ALLOWED_FAIL_ON) {
+      expect(isValidFailOn(level)).toBe(true);
+    }
+  });
+
+  test("rejects an unknown level", () => {
+    expect(isValidFailOn("blocker")).toBe(false);
+  });
+});
+
+describe("validateTestCommand", () => {
+  test("accepts a plain command", () => {
+    expect(() => validateTestCommand("npm test")).not.toThrow();
+  });
+
+  test("rejects a command with shell metacharacters", () => {
+    expect(() => validateTestCommand("npm test && rm -rf .")).toThrow(ConfigError);
+  });
+});
+
+describe("parsePostSeverities", () => {
+  test("parses a comma-separated list into a set", () => {
+    expect(parsePostSeverities("critical,non-critical")).toEqual(new Set(["critical", "non-critical"]));
+  });
+
+  test("drops unknown values", () => {
+    expect(parsePostSeverities("critical,bogus")).toEqual(new Set(["critical"]));
   });
 });

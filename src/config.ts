@@ -1,9 +1,16 @@
 import { validateConfiguredTestCommand } from "./test-command-allowlist.js";
 
 export type FailOn = "critical" | "none";
+export type PostSeverity = "critical" | "non-critical";
 
 export const ALLOWED_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof ALLOWED_THINKING_LEVELS)[number];
+
+export const ALLOWED_FAIL_ON = ["critical", "none"] as const;
+export const DEFAULT_MODEL = "anthropic/claude-sonnet-5";
+export const DEFAULT_THINKING: ThinkingLevel = "medium";
+export const DEFAULT_FAIL_ON: FailOn = "critical";
+export const DEFAULT_POST_SEVERITIES: PostSeverity[] = ["critical", "non-critical"];
 
 export type Config = {
   provider: string | undefined;
@@ -12,7 +19,7 @@ export type Config = {
   thinking: ThinkingLevel;
   testCommand: string | undefined;
   failOn: FailOn;
-  postSeverities: Set<"critical" | "non-critical">;
+  postSeverities: Set<PostSeverity>;
   githubToken: string | undefined;
   maxTestCommandCalls: number;
 };
@@ -29,41 +36,42 @@ function readEnvOrInput(env: NodeJS.ProcessEnv, name: string): string | undefine
   return value && value.trim().length > 0 ? value : undefined;
 }
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const provider = env.PI_PROVIDER ?? readEnvOrInput(env, "provider");
+export function isValidThinkingLevel(value: string): value is ThinkingLevel {
+  return (ALLOWED_THINKING_LEVELS as readonly string[]).includes(value);
+}
 
-  const model =
-    env.PI_MODEL ??
-    readEnvOrInput(env, "model") ??
-    "anthropic/claude-sonnet-5";
+export function isValidFailOn(value: string): value is FailOn {
+  return (ALLOWED_FAIL_ON as readonly string[]).includes(value);
+}
 
-  const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");
-
-  const rawTestCommand = env.VETTE_TEST_COMMAND ?? readEnvOrInput(env, "test-command");
-  let testCommand: string | undefined;
-  if (rawTestCommand !== undefined) {
-    const check = validateConfiguredTestCommand(rawTestCommand);
-    if (!check.allowed) {
-      throw new ConfigError(`Invalid test-command configuration: ${check.reason}`);
-    }
-    testCommand = rawTestCommand;
+export function validateTestCommand(value: string): void {
+  const check = validateConfiguredTestCommand(value);
+  if (!check.allowed) {
+    throw new ConfigError(`Invalid test-command configuration: ${check.reason}`);
   }
+}
 
-  const rawFailOn = env.VETTE_FAIL_ON ?? readEnvOrInput(env, "fail-on") ?? "critical";
-  if (rawFailOn !== "critical" && rawFailOn !== "none") {
-    throw new ConfigError(`Invalid fail-on configuration: "${rawFailOn}" (must be "critical" or "none")`);
-  }
-  const failOn: FailOn = rawFailOn;
-
-  const rawPostSeverities =
-    env.VETTE_POST_SEVERITIES ?? readEnvOrInput(env, "post-severities") ?? "critical,non-critical";
-  const postSeverities = new Set(
-    rawPostSeverities
+export function parsePostSeverities(raw: string): Set<PostSeverity> {
+  return new Set(
+    raw
       .split(",")
       .map((s) => s.trim())
-      .filter((s): s is "critical" | "non-critical" => s === "critical" || s === "non-critical"),
+      .filter((s): s is PostSeverity => s === "critical" || s === "non-critical"),
   );
+}
 
+/**
+ * Loads the parts of Config that are safe and sensible to source from the
+ * environment: secrets (apiKey, githubToken), which should never appear in
+ * process argv (visible via `ps`/`/proc`), and maxTestCommandCalls, a minor
+ * operational knob. Everything else (provider, model, testCommand, failOn,
+ * postSeverities, thinking) is deliberately NOT read here — those are set
+ * only via CLI arguments in cli.ts, each with its own fixed default below,
+ * so `vette-review --help` is the single source of truth for how to
+ * configure a run rather than a mix of flags and implicit env lookups.
+ */
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");
   const githubToken = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? readEnvOrInput(env, "github-token");
 
   const rawMaxCalls = env.VETTE_MAX_TEST_COMMAND_CALLS ?? readEnvOrInput(env, "max-test-command-calls") ?? "5";
@@ -73,21 +81,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   return {
-    provider,
-    model,
+    provider: undefined,
+    model: DEFAULT_MODEL,
     apiKey,
-    // Not env-driven like the rest of this config: `thinking` is set via the
-    // --thinking CLI argument only (see cli.ts), defaulting to "medium" here
-    // when that argument is omitted.
-    thinking: "medium",
-    testCommand,
-    failOn,
-    postSeverities,
+    thinking: DEFAULT_THINKING,
+    testCommand: undefined,
+    failOn: DEFAULT_FAIL_ON,
+    postSeverities: new Set(DEFAULT_POST_SEVERITIES),
     githubToken,
     maxTestCommandCalls,
   };
-}
-
-export function isValidThinkingLevel(value: string): value is ThinkingLevel {
-  return (ALLOWED_THINKING_LEVELS as readonly string[]).includes(value);
 }

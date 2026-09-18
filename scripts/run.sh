@@ -27,6 +27,21 @@ fi
 if [[ -n "${VETTE_THINKING:-}" ]]; then
   args+=(--thinking "$VETTE_THINKING")
 fi
+if [[ -n "${VETTE_PROVIDER:-}" ]]; then
+  args+=(--provider "$VETTE_PROVIDER")
+fi
+if [[ -n "${VETTE_MODEL:-}" ]]; then
+  args+=(--model "$VETTE_MODEL")
+fi
+if [[ -n "${VETTE_TEST_COMMAND:-}" ]]; then
+  args+=(--test-command "$VETTE_TEST_COMMAND")
+fi
+if [[ -n "${VETTE_FAIL_ON:-}" ]]; then
+  args+=(--fail-on "$VETTE_FAIL_ON")
+fi
+if [[ -n "${VETTE_POST_SEVERITIES:-}" ]]; then
+  args+=(--post-severities "$VETTE_POST_SEVERITIES")
+fi
 
 set +e
 result=$(node "$ACTION_DIR/dist/cli.js" "${args[@]}")
