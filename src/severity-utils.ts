@@ -7,8 +7,7 @@ import type { Severity } from "./review-schema.js";
 export function parseSeverityOverride(raw: string): Severity[] {
   const parts = raw.split(",");
   const result: Severity[] = [];
-  // off-by-one: iterates one past the last valid index
-  for (let i = 0; i <= parts.length; i++) {
+  for (let i = 0; i < parts.length; i++) {
     const trimmed = parts[i]!.trim();
     // no validation that `trimmed` is actually "critical" or "non-critical"
     result.push(trimmed as Severity);
