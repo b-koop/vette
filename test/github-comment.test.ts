@@ -69,20 +69,23 @@ function makeGh(handlers: {
   return async (args, opts) => {
     handlers.calls.push({ args, input: opts?.input });
 
-    if (args[0] === "api" && args[1]?.includes("/issues/") && args[1]?.includes("/comments") && !args.includes("-X")) {
-      return handlers.onListIssueComments?.() ?? { stdout: "", stderr: "" };
-    }
-    if (args[0] === "api" && args[1]?.includes("/pulls/") && args[1]?.endsWith("/comments") && !args.includes("-F")) {
-      return handlers.onListReviewComments?.() ?? { stdout: "", stderr: "" };
-    }
-    if (args[0] === "api" && args.includes("-F")) {
-      const result = handlers.onInlinePost?.(args, opts?.input) ?? { stdout: "", stderr: "" };
-      if (result instanceof Error) throw result;
-      return result;
+    if (args[0] === "api" && args.includes("PATCH")) {
+      return { stdout: "", stderr: "" };
     }
     if (args[0] === "api" && args.includes("DELETE")) {
       handlers.onDelete?.(args);
       return { stdout: "", stderr: "" };
+    }
+    if (args[0] === "api" && args[1]?.includes("/issues/") && args[1]?.includes("/comments")) {
+      return handlers.onListIssueComments?.() ?? { stdout: "", stderr: "" };
+    }
+    if (args[0] === "api" && args[1]?.includes("/pulls/") && args[1]?.endsWith("/comments") && !args.some((a) => a.startsWith("line="))) {
+      return handlers.onListReviewComments?.() ?? { stdout: "", stderr: "" };
+    }
+    if (args[0] === "api" && args.some((a) => a.startsWith("line="))) {
+      const result = handlers.onInlinePost?.(args, opts?.input) ?? { stdout: "", stderr: "" };
+      if (result instanceof Error) throw result;
+      return result;
     }
     return { stdout: "", stderr: "" };
   };
@@ -112,11 +115,16 @@ describe("postOrUpdateReviewComment", () => {
     expect(result.summaryOnly).toBe(1);
     expect(result.action).toBe("created");
 
-    const inlineCall = calls.find((c) => c.args.includes("-F"));
+    const inlineCall = calls.find((c) => c.args.some((a) => a.startsWith("line=")));
     expect(inlineCall?.args).toContain("path=src/billing/discount.ts");
     expect(inlineCall?.args).toContain("line=47");
     expect(inlineCall?.args).toContain("commit_id=deadbeef");
     expect(inlineCall?.input).toContain("negative quantity");
+
+    // body must be posted via -F (typed field, supports @- stdin), not -f
+    // (raw literal field, which would post the literal string "@-").
+    const bodyFlagIndex = inlineCall!.args.indexOf("body=@-");
+    expect(inlineCall!.args[bodyFlagIndex - 1]).toBe("-F");
 
     const summaryCall = calls.find((c) => c.args[0] === "pr" && c.args[1] === "comment");
     expect(summaryCall?.input).toContain("formatCurrency handles NaN");
@@ -204,5 +212,81 @@ describe("postOrUpdateReviewComment", () => {
     expect(patchCall?.args).toContain("repos/acme/widgets/issues/comments/999");
     const createCall = calls.find((c) => c.args[0] === "pr" && c.args[1] === "comment");
     expect(createCall).toBeFalsy();
+
+    // body must be posted via -F (typed field), not -f, or gh posts the
+    // literal string "@-" instead of reading the rendered body from stdin.
+    const bodyFlagIndex = patchCall!.args.indexOf("body=@-");
+    expect(patchCall!.args[bodyFlagIndex - 1]).toBe("-F");
+  });
+
+  test("does not post inline comments for severities excluded from postSeverities", async () => {
+    const calls: { args: string[]; input?: string }[] = [];
+    const gh = makeGh({
+      calls,
+      onListIssueComments: () => ({ stdout: "", stderr: "" }),
+      onListReviewComments: () => ({ stdout: "", stderr: "" }),
+      onInlinePost: () => ({ stdout: "{}", stderr: "" }),
+    });
+
+    const result = await postOrUpdateReviewComment({
+      owner: "acme",
+      repo: "widgets",
+      prNumber: 7,
+      headSha: "deadbeef",
+      report, // criticalFinding has file/line; generalFinding does not
+      postSeverities: new Set(["non-critical"]),
+      gh,
+    });
+
+    // criticalFinding is excluded by postSeverities, so no inline post happens
+    // even though it has a file/line.
+    expect(result.inlinePosted).toBe(0);
+    const inlineCall = calls.find((c) => c.args.some((a) => a.startsWith("line=")));
+    expect(inlineCall).toBeUndefined();
+  });
+
+  test("propagates a non-placement gh failure instead of treating it as a rejected line", async () => {
+    const gh: GhRunner = async (args) => {
+      if (args[0] === "api" && args.some((a) => a.startsWith("line="))) {
+        const err = new Error("gh api ... exited 1: HTTP 401 Bad credentials") as Error & { stderr?: string };
+        err.stderr = "HTTP 401 Bad credentials";
+        throw err;
+      }
+      return { stdout: "", stderr: "" };
+    };
+
+    await expect(
+      postOrUpdateReviewComment({
+        owner: "acme",
+        repo: "widgets",
+        prNumber: 7,
+        headSha: "deadbeef",
+        report,
+        postSeverities: new Set(["critical", "non-critical"]),
+        gh,
+      }),
+    ).rejects.toThrow(/401/);
+  });
+
+  test("still falls back to the summary on a genuine 422 placement rejection", async () => {
+    const gh: GhRunner = async (args) => {
+      if (args[0] === "api" && args.some((a) => a.startsWith("line="))) {
+        throw new Error("gh api ... exited 1: HTTP 422 Unprocessable Entity: line must be part of the diff");
+      }
+      return { stdout: "", stderr: "" };
+    };
+
+    const result = await postOrUpdateReviewComment({
+      owner: "acme",
+      repo: "widgets",
+      prNumber: 7,
+      headSha: "deadbeef",
+      report,
+      postSeverities: new Set(["critical", "non-critical"]),
+      gh,
+    });
+
+    expect(result.inlinePosted).toBe(0);
+    expect(result.summaryOnly).toBe(2);
   });
 });

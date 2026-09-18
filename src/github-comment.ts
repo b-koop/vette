@@ -207,7 +207,7 @@ async function postInlineComment(
     await gh([
       "api",
       `repos/${owner}/${repo}/pulls/${prNumber}/comments`,
-      "-f",
+      "-F",
       `body=@-`,
       "-f",
       `commit_id=${headSha}`,
@@ -219,11 +219,17 @@ async function postInlineComment(
       "side=RIGHT",
     ], { input: body });
     return { posted: true };
-  } catch {
-    // Most commonly: the reported line isn't part of the diff hunk GitHub
-    // will accept a comment on. Fall back to including this finding in the
-    // summary comment instead of failing the whole run over one placement.
-    return { posted: false };
+  } catch (err) {
+    // Only a diff-placement rejection (the reported line isn't part of the
+    // diff hunk GitHub will accept a comment on, HTTP 422) falls back to the
+    // summary comment. Any other failure (auth, permissions, rate limit,
+    // network) is a real error and must not be silently swallowed as if it
+    // were a benign placement mismatch.
+    const message = err instanceof Error ? `${err.message} ${(err as any).stderr ?? ""}` : String(err);
+    if (message.includes("422")) {
+      return { posted: false };
+    }
+    throw err;
   }
 }
 
@@ -232,10 +238,13 @@ export async function postOrUpdateReviewComment(
 ): Promise<{ action: "created" | "updated"; inlinePosted: number; summaryOnly: number }> {
   const gh = options.gh ?? realGhRunner;
 
-  const eligible = options.report.findings.filter(
-    (f): f is Finding & { file: string; line: number } => Boolean(f.file) && typeof f.line === "number",
-  );
-  const noLocation = options.report.findings.filter((f) => !(Boolean(f.file) && typeof f.line === "number"));
+  const hasLocation = (f: Finding): f is Finding & { file: string; line: number } =>
+    Boolean(f.file) && typeof f.line === "number";
+
+  const eligible = options.report.findings
+    .filter(hasLocation)
+    .filter((f) => options.postSeverities.has(f.severity));
+  const noLocation = options.report.findings.filter((f) => !hasLocation(f) && options.postSeverities.has(f.severity));
 
   await clearExistingInlineComments(gh, options.owner, options.repo, options.prNumber);
 
@@ -261,7 +270,7 @@ export async function postOrUpdateReviewComment(
         "-X",
         "PATCH",
         `repos/${options.owner}/${options.repo}/issues/comments/${existing.id}`,
-        "-f",
+        "-F",
         `body=@-`,
       ],
       { input: body },
