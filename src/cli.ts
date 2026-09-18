@@ -15,10 +15,22 @@ import { postOrUpdateReviewComment } from "./github-comment.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * Returns the value following `flag` in argv, or undefined if `flag` isn't
+ * present at all. Exits with usage error 2 if `flag` IS present but its
+ * value is missing or itself looks like a flag (e.g. `--model --fail-on
+ * none` would otherwise silently set model to the literal "--fail-on" and
+ * drop both intended settings) or empty (e.g. `--model ""`).
+ */
 function getArgValue(flag: string): string | undefined {
   const idx = process.argv.findIndex((a) => a === flag);
   if (idx === -1) return undefined;
-  return process.argv[idx + 1];
+  const value = process.argv[idx + 1];
+  if (value === undefined || value === "" || value.startsWith("--")) {
+    console.error(`Configuration error: ${flag} requires a value`);
+    printUsage(2);
+  }
+  return value;
 }
 
 function printUsage(exitCode: number): never {
