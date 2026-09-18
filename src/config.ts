@@ -2,10 +2,14 @@ import { validateConfiguredTestCommand } from "./test-command-allowlist.js";
 
 export type FailOn = "critical" | "none";
 
+export const ALLOWED_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ThinkingLevel = (typeof ALLOWED_THINKING_LEVELS)[number];
+
 export type Config = {
   provider: string | undefined;
   model: string;
   apiKey: string | undefined;
+  thinking: ThinkingLevel;
   testCommand: string | undefined;
   failOn: FailOn;
   postSeverities: Set<"critical" | "non-critical">;
@@ -68,5 +72,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new ConfigError(`Invalid max-test-command-calls configuration: "${rawMaxCalls}"`);
   }
 
-  return { provider, model, apiKey, testCommand, failOn, postSeverities, githubToken, maxTestCommandCalls };
+  return {
+    provider,
+    model,
+    apiKey,
+    // Not env-driven like the rest of this config: `thinking` is set via the
+    // --thinking CLI argument only (see cli.ts), defaulting to "medium" here
+    // when that argument is omitted.
+    thinking: "medium",
+    testCommand,
+    failOn,
+    postSeverities,
+    githubToken,
+    maxTestCommandCalls,
+  };
+}
+
+export function isValidThinkingLevel(value: string): value is ThinkingLevel {
+  return (ALLOWED_THINKING_LEVELS as readonly string[]).includes(value);
 }

@@ -51,6 +51,7 @@ To use OpenRouter instead of Anthropic directly:
 | `post-severities` | `critical,non-critical` | Which severities are rendered as full findings in the PR comment. |
 | `github-token` | `${{ github.token }}` | Token used by the `gh` CLI to post/update the comment. |
 | `max-test-command-calls` | `5` | Cap on how many times the agent may invoke the allowlisted test command in one run. |
+| `thinking` | `medium` | Reasoning effort passed to `pi`'s `--thinking` flag (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Unlike the other inputs above, this is threaded through as a `--thinking` argument to the CLI rather than read from an env var inside it — see `vette-review --help`. |
 
 ## Finding schema
 

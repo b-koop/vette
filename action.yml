@@ -42,6 +42,10 @@ inputs:
     description: "Maximum number of times the agent may invoke the allowlisted test command in one run."
     required: false
     default: "5"
+  thinking:
+    description: "Reasoning effort passed to pi's --thinking flag (off, minimal, low, medium, high, xhigh, max)."
+    required: false
+    default: "medium"
 
 outputs:
   result:
@@ -89,4 +93,5 @@ runs:
         VETTE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         VETTE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         VETTE_PR_NUMBER: ${{ github.event.pull_request.number }}
+        VETTE_THINKING: ${{ inputs.thinking }}
       run: ${{ github.action_path }}/scripts/run.sh

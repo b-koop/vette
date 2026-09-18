@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { loadConfig, ConfigError } from "../src/config.js";
+import { loadConfig, ConfigError, isValidThinkingLevel, ALLOWED_THINKING_LEVELS } from "../src/config.js";
 
 function envWith(overrides: Record<string, string>): NodeJS.ProcessEnv {
   return { ...overrides } as NodeJS.ProcessEnv;
@@ -15,6 +15,14 @@ describe("loadConfig", () => {
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
     expect(config.maxTestCommandCalls).toBe(5);
+    expect(config.thinking).toBe("medium");
+  });
+
+  test("thinking is not env/input-driven — it is set only via the --thinking CLI arg in cli.ts", () => {
+    // Deliberately does NOT read INPUT_THINKING/PI_THINKING/VETTE_THINKING:
+    // loadConfig always defaults it to "medium" regardless of env.
+    const config = loadConfig(envWith({ INPUT_THINKING: "high", PI_THINKING: "high", VETTE_THINKING: "high" }));
+    expect(config.thinking).toBe("medium");
   });
 
   test("reads provider and api-key from INPUT_ style env vars", () => {
@@ -64,5 +72,18 @@ describe("loadConfig", () => {
 
   test("rejects a non-numeric max-test-command-calls", () => {
     expect(() => loadConfig(envWith({ VETTE_MAX_TEST_COMMAND_CALLS: "abc" }))).toThrow(ConfigError);
+  });
+});
+
+describe("isValidThinkingLevel", () => {
+  test("accepts every documented level", () => {
+    for (const level of ALLOWED_THINKING_LEVELS) {
+      expect(isValidThinkingLevel(level)).toBe(true);
+    }
+  });
+
+  test("rejects an unknown level", () => {
+    expect(isValidThinkingLevel("ultra")).toBe(false);
+    expect(isValidThinkingLevel("")).toBe(false);
   });
 });

@@ -52,6 +52,8 @@ function invokePi(diff: string, config: Config, extensionPath: string): InvokePi
     "--no-context-files",
     "--model",
     config.model,
+    "--thinking",
+    config.thinking,
   ];
   if (config.provider) {
     args.push("--provider", config.provider);

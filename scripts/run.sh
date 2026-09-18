@@ -24,6 +24,9 @@ args=(--repository "$VETTE_REPOSITORY" --baseSha "$VETTE_BASE_SHA" --headSha "$V
 if [[ -n "${VETTE_PR_NUMBER:-}" ]]; then
   args+=(--pr "$VETTE_PR_NUMBER")
 fi
+if [[ -n "${VETTE_THINKING:-}" ]]; then
+  args+=(--thinking "$VETTE_THINKING")
+fi
 
 set +e
 result=$(node "$ACTION_DIR/dist/cli.js" "${args[@]}")

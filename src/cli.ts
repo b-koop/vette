@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import path from "path";
 import { fileURLToPath } from "url";
-import { loadConfig, ConfigError } from "./config.js";
+import { loadConfig, ConfigError, isValidThinkingLevel, ALLOWED_THINKING_LEVELS } from "./config.js";
 import { runReviewOnce } from "./run-review.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
 
@@ -17,9 +17,10 @@ function printUsage(exitCode: number): never {
   console.error(
     [
       "Usage:",
-      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [--pr <number>]",
+      "  vette-review --repository <owner/repo> --baseSha <sha> --headSha <sha> [--pr <number>] [--thinking <level>]",
       "Options:",
-      "  --pr <number>   Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      "  --pr <number>       Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
+      `  --thinking <level>  Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: medium.`,
       "  --help",
     ].join("\n"),
   );
@@ -35,9 +36,17 @@ async function main(): Promise<void> {
   const baseSha = getArgValue("--baseSha");
   const headSha = getArgValue("--headSha");
   const prArg = getArgValue("--pr");
+  const thinkingArg = getArgValue("--thinking");
 
   if (!repository || !baseSha || !headSha) {
     printUsage(2);
+  }
+
+  if (thinkingArg !== undefined && !isValidThinkingLevel(thinkingArg)) {
+    console.error(
+      `Configuration error: invalid --thinking level "${thinkingArg}" (must be one of ${ALLOWED_THINKING_LEVELS.join(", ")})`,
+    );
+    process.exit(2);
   }
 
   let config;
@@ -49,6 +58,10 @@ async function main(): Promise<void> {
       process.exit(2);
     }
     throw err;
+  }
+
+  if (thinkingArg !== undefined && isValidThinkingLevel(thinkingArg)) {
+    config.thinking = thinkingArg;
   }
 
   const extensionPath = path.join(__dirname, "pi-extension-entry.js");
