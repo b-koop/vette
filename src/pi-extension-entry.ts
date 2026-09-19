@@ -7,8 +7,13 @@ import registerReviewExtension from "./pi-extension.js";
 // without needing to go through env-var loading or a real pi process.
 export default function (pi: unknown) {
   const config = loadConfig();
+  // Read directly from the environment rather than threading through
+  // Config: this is per-invocation reviewer-lane state (see run-review.ts),
+  // not a run-wide setting, and doesn't belong on the shared Config type.
+  const extraDirective = process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE || undefined;
   registerReviewExtension(pi as any, {
     testCommand: config.testCommand,
     maxTestCommandCalls: config.maxTestCommandCalls,
+    extraDirective,
   });
 }

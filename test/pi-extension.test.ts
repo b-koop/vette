@@ -117,6 +117,30 @@ describe("before_agent_start directive", () => {
     const content = REVIEW_DIRECTIVE_TEMPLATE({ testCommand: undefined, maxTestCommandCalls: 5 });
     expect(content).toContain("No test-execution tool is available");
   });
+
+  test("appends extraDirective after the base template when set (reviewer lane pass)", async () => {
+    const { pi, handlers } = makeMockPi();
+    registerReviewExtension(pi as any, {
+      testCommand: "bun test",
+      maxTestCommandCalls: 5,
+      extraDirective: "Focus only on prompt-clarity concerns.",
+    });
+    const before = handlers.get("before_agent_start")!;
+    const result = await before({}, {});
+    expect(result.message.content).toContain('"test"');
+    expect(result.message.content).toContain("Focus only on prompt-clarity concerns.");
+    expect(result.message.content.indexOf('"test"')).toBeLessThan(
+      result.message.content.indexOf("Focus only on prompt-clarity concerns."),
+    );
+  });
+
+  test("omits any extra section when extraDirective is unset (default whole-diff pass)", async () => {
+    const { pi, handlers } = makeMockPi();
+    registerReviewExtension(pi as any, { testCommand: "bun test", maxTestCommandCalls: 5 });
+    const before = handlers.get("before_agent_start")!;
+    const result = await before({}, {});
+    expect(result.message.content).toBe(REVIEW_DIRECTIVE_TEMPLATE({ testCommand: "bun test", maxTestCommandCalls: 5 }));
+  });
 });
 
 describe("agent_end exit codes", () => {

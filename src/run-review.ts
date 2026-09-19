@@ -2,6 +2,9 @@ import { spawnSync } from "child_process";
 import type { Config } from "./config.js";
 import { parseAndValidateReviewReport, type ReviewReport } from "./review-schema.js";
 import { REVIEW_DIRECTIVE_TEMPLATE } from "./pi-extension.js";
+import { loadReviewers, DEFAULT_REVIEWERS_DIR } from "./reviewer-loader.js";
+import { reviewerMatchesFile, type DiffStatus, type FileContext } from "./file-matcher.js";
+import type { ReviewerDefinition } from "./reviewer-schema.js";
 
 export type ReviewInput = {
   repository: string; // "owner/repo"
@@ -12,7 +15,16 @@ export type ReviewInput = {
 
 export type ReviewRunResult =
   | { status: "empty-diff" }
-  | { status: "malformed-output"; stderr: string; piExitStatus: number; spawnError: string | undefined; stdoutPreview: string }
+  | {
+      status: "malformed-output";
+      stderr: string;
+      piExitStatus: number;
+      spawnError: string | undefined;
+      stdoutPreview: string;
+      // Set when the malformed output came from a reviewer lane pass
+      // rather than the default whole-diff review, for diagnosability.
+      reviewer?: string;
+    }
   | { status: "success"; report: ReviewReport; exitCode: number };
 
 export function listChangedFilesFromGit(baseSha: string, headSha: string): string[] {
@@ -30,6 +42,79 @@ export function computeDiff(baseSha: string, headSha: string): string {
   });
   if (res.status !== 0) return "";
   return (res.stdout ?? "").toString();
+}
+
+export type ChangedFileStatus = { path: string; status: DiffStatus };
+
+export function listChangedFilesWithStatus(baseSha: string, headSha: string): ChangedFileStatus[] {
+  const res = spawnSync("git", ["diff", "--name-status", `${baseSha}..${headSha}`], { encoding: "utf8" });
+  if (res.status !== 0) return [];
+  const out = (res.stdout ?? "").toString().trim();
+  if (!out) return [];
+  return out
+    .split("\n")
+    .map((line) => {
+      const parts = line.split("\t");
+      const rawStatus = parts[0] ?? "";
+      // Rename/copy lines look like "R100\told/path\tnew/path"; the last
+      // tab-separated field is always the file's current (new) path.
+      const path = parts[parts.length - 1]?.trim();
+      const status: DiffStatus = rawStatus.startsWith("A")
+        ? "added"
+        : rawStatus.startsWith("D")
+          ? "deleted"
+          : rawStatus.startsWith("R") || rawStatus.startsWith("C")
+            ? "renamed"
+            : "modified";
+      return path ? { path, status } : null;
+    })
+    .filter((f): f is ChangedFileStatus => f !== null);
+}
+
+/**
+ * Splits a unified `git diff` into per-file sections keyed by the file's
+ * current (post-change) path, so a reviewer lane can be given only the
+ * diff text for the files it actually matched instead of the whole PR.
+ */
+export function splitDiffByFile(diff: string): Map<string, string> {
+  const sections = diff.split(/(?=^diff --git )/m).filter(Boolean);
+  const byFile = new Map<string, string>();
+  for (const section of sections) {
+    const header = section.match(/^diff --git a\/(.+?) b\/(.+?)$/m);
+    if (!header || header[2] === undefined) continue;
+    byFile.set(header[2], section);
+  }
+  return byFile;
+}
+
+export function extractDiffForFiles(diff: string, files: string[]): string {
+  const byFile = splitDiffByFile(diff);
+  return files
+    .map((f) => byFile.get(f))
+    .filter((s): s is string => Boolean(s))
+    .join("\n");
+}
+
+function buildFileContexts(diff: string, statuses: ChangedFileStatus[]): FileContext[] {
+  const byFile = splitDiffByFile(diff);
+  return statuses.map((s) => ({ path: s.path, status: s.status, diffText: byFile.get(s.path) ?? "" }));
+}
+
+/**
+ * Instructs a reviewer-lane pass to focus only on its own concern and only
+ * on the files it matched, without redefining the JSON-output contract
+ * (that stays in REVIEW_DIRECTIVE_TEMPLATE, shared with the default pass).
+ */
+export function buildReviewerExtraDirective(reviewer: ReviewerDefinition, matchedFiles: string[]): string {
+  return [
+    `You are running an additional, focused review lane: "${reviewer.name}".`,
+    reviewer.description,
+    "",
+    `Focus ONLY on this lane's concern below, and ONLY on these changed files: ${matchedFiles.join(", ")}.`,
+    "Do not report findings about unrelated files or unrelated concerns already covered by the general review.",
+    "",
+    reviewer.body,
+  ].join("\n");
 }
 
 /**
@@ -147,6 +232,7 @@ export async function runReviewOnce(
   input: ReviewInput,
   config: Config,
   extensionPath: string,
+  reviewersDir: string = DEFAULT_REVIEWERS_DIR,
 ): Promise<ReviewRunResult> {
   const changedFiles = listChangedFilesFromGit(input.baseSha, input.headSha);
   if (changedFiles.length === 0) {
@@ -156,13 +242,55 @@ export async function runReviewOnce(
   const diff = computeDiff(input.baseSha, input.headSha);
   const { stdout, stderr, status: piExitStatus, spawnError } = invokePi(diff, config, extensionPath);
 
+  let report: ReviewReport;
   try {
-    const report = parseAndValidateReviewReport(stdout);
-    const exitCode = report.findings.some((f) => f.severity === "critical") ? 4 : 0;
-    return { status: "success", report, exitCode };
+    report = parseAndValidateReviewReport(stdout);
   } catch {
     return { status: "malformed-output", stderr, piExitStatus, spawnError, stdoutPreview: stdout.slice(0, 8000) };
   }
+
+  // Additional, optionally-defined reviewer lanes (see reviewer-loader.ts):
+  // purely additive on top of the default whole-diff review above, so a
+  // repo with no `reviewers/` directory behaves exactly as before. Each
+  // matched reviewer gets its own scoped pi invocation, run in file order
+  // rather than merged into one prompt, so findings stay attributable to a
+  // specific lane and lanes don't compete for the same context window.
+  const reviewers = loadReviewers(reviewersDir);
+  if (reviewers.length > 0) {
+    const statuses = listChangedFilesWithStatus(input.baseSha, input.headSha);
+    const fileContexts = buildFileContexts(diff, statuses);
+
+    for (const reviewer of reviewers) {
+      const matchedFiles = fileContexts.filter((f) => reviewerMatchesFile(reviewer.when, f)).map((f) => f.path);
+      if (matchedFiles.length === 0) continue;
+
+      const scopedDiff = extractDiffForFiles(diff, matchedFiles);
+      const extraDirective = buildReviewerExtraDirective(reviewer, matchedFiles);
+      const laneResult = invokePi(scopedDiff, config, extensionPath, {
+        VETTE_REVIEWER_EXTRA_DIRECTIVE: extraDirective,
+      });
+
+      try {
+        const laneReport = parseAndValidateReviewReport(laneResult.stdout);
+        report = { summary: report.summary, findings: [...report.findings, ...laneReport.findings] };
+      } catch {
+        // Fail-closed, matching the default pass above: a reviewer lane is
+        // part of the review contract, so its malformed output is a hard
+        // error for the whole run rather than a silently dropped lane.
+        return {
+          status: "malformed-output",
+          stderr: laneResult.stderr,
+          piExitStatus: laneResult.status,
+          spawnError: laneResult.spawnError,
+          stdoutPreview: laneResult.stdout.slice(0, 8000),
+          reviewer: reviewer.name,
+        };
+      }
+    }
+  }
+
+  const exitCode = report.findings.some((f) => f.severity === "critical") ? 4 : 0;
+  return { status: "success", report, exitCode };
 }
 
 // exported for documentation/testing of the prompt contract
