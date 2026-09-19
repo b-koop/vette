@@ -1,0 +1,51 @@
+name: Pi review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pi-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 200
+
+      - name: Install pi CLI
+        run: npm i -g --ignore-scripts @earendil-works/pi-coding-agent
+
+      - name: Check reviewer credentials
+        id: reviewer-credentials
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+        run: |
+          mkdir -p ci
+          if [[ -n "$ANTHROPIC_API_KEY" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_FORK" == "true" ]]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            printf '%s\n' '{"findings":[],"summary":"Review skipped: secrets are unavailable to fork pull requests."}' > ci/pi-review-report.json
+          else
+            echo "ANTHROPIC_API_KEY is required for non-fork pull requests" >&2
+            exit 1
+          fi
+
+      - name: Run Pi headless CI/CD review
+        if: steps.reviewer-credentials.outputs.available == 'true'
+        env:
+          PI_MODEL: ${{ vars.PI_MODEL || 'anthropic/claude-sonnet-4-5' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          bash ci/run-pi-review.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi-review-report
+          path: ci/pi-review-report.json
