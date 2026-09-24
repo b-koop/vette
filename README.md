@@ -21,7 +21,7 @@ step-by-step walkthrough. Otherwise, see
 complete workflow. Minimal example:
 
 ```yaml
-- uses: b-koop/vette@v1
+- uses: b-koop/vette@main
   with:
     test-command: "npm test"
   env:
@@ -31,7 +31,7 @@ complete workflow. Minimal example:
 To use OpenRouter instead of Anthropic directly:
 
 ```yaml
-- uses: b-koop/vette@v1
+- uses: b-koop/vette@main
   with:
     provider: openrouter
     model: z-ai/glm-latest

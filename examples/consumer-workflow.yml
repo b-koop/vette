@@ -35,7 +35,7 @@ jobs:
 
       # b-koop/vette must be public (or your repo granted org-level access)
       # for this to resolve — see SETUP.md prerequisites.
-      - uses: b-koop/vette@v1
+      - uses: b-koop/vette@main # pin to a released tag once this repo cuts one; it's private, so consuming repos need access
         with:
           model: "anthropic/claude-sonnet-5"
           test-command: "npm test"
