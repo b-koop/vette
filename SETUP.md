@@ -56,7 +56,7 @@ This is the single most important safety setting — don't skip it. With
 `pull_request`, GitHub withholds repo secrets from workflow runs triggered
 by a fork's pull request. The workflow gate filters out non-collaborator
 authors based on `author_association`; separately, fork-triggered runs receive
-no credentials. `pull_request_target` gives fork PRs access to your secrets
+no repository secrets. `pull_request_target` gives fork PRs access to your secrets
 and would require a fork-trust design this action doesn't implement — using
 it here is unsafe. The example workflow is already correctly wired to
 `pull_request`; keep it that way.
