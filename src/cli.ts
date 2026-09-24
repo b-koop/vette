@@ -136,7 +136,8 @@ async function main(): Promise<void> {
   }
 
   if (result.status === "malformed-output") {
-    console.error(`Review agent produced malformed output (pi exit status: ${result.piExitStatus}):`);
+    const laneNote = result.reviewer ? ` (reviewer lane: ${result.reviewer})` : "";
+    console.error(`Review agent produced malformed output${laneNote} (pi exit status: ${result.piExitStatus}):`);
     if (result.spawnError) {
       console.error(`Failed to launch pi: ${result.spawnError}`);
     }

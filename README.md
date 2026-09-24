@@ -88,11 +88,38 @@ type Finding = {
 - No secrets reach fork-originated PR runs, by relying on `pull_request` trigger semantics rather than `pull_request_target`.
 - The example and self-review workflows gate the job on `github.event.pull_request.author_association` being `COLLABORATOR`, `MEMBER`, or `OWNER`, so the review (and its API spend) only runs for PRs from people with write access to the repo.
 
+## Reviewer lanes
+
+Beyond the default whole-diff review, you can add focused reviewer lanes that only run against a subset of the PR's changed files. Drop a Markdown file with YAML frontmatter into `reviewers/` at the repo root:
+
+```markdown
+---
+name: prompt-clarity
+description: Reviews changed prompt, instruction, skill, and policy files.
+when:
+  glob:
+    - "**/*.prompt.md"
+    - "**/SKILL.md"
+---
+
+Reviewer instructions, appended to the base JSON-output directive for this lane's own pi invocation.
+```
+
+`when` supports four filter categories, ANDed together when more than one is present (any value within a category is enough to match — OR within a category):
+
+| Key | Matches on | Example |
+|---|---|---|
+| `glob` | File path (gitignore-style `*`/`**`/`?`, no extglob/brace-expansion) | `"**/*.java"` |
+| `lang` | Extension-derived language (see `EXTENSION_LANG_MAP` in `src/file-matcher.ts`) | `"java"` |
+| `contains` | A literal substring present in the file's own diff hunk | `"@Test"` |
+| `diffStatus` | `added` \| `modified` \| `deleted` \| `renamed` | `"added"` |
+
+A reviewer with zero matched files in a given PR is skipped entirely — no extra pi invocation, no extra cost. A reviewer that does match runs as its own scoped pi invocation (only the matched files' diff, not the whole PR) and its findings are merged into the same report the default review produces. A malformed reviewer file (bad frontmatter, no `when` filters, empty body) is a hard configuration error, same as the primary review contract below — a reviewer file is part of the review's behavior contract, not best-effort config. See `reviewers/prompt-clarity.md` for a working example, adapted from this org's `prompt-review` skill methodology (absolutes, contradictions, gaps).
+
 ## Out of scope for v1
 
 This project draws on a richer aspirational design (see prior art at a sibling `vette` repo's BDD feature files) that isn't built here yet:
 
-- Custom trusted review lanes with glob-based file scoping.
 - Trusted "source functions" providing extra labeled evidence (linked issues, requirements) with per-source failure policy.
 - Posting-policy functions (decide/act separation for what gets posted).
 - Full report-provenance-keyed idempotency (this repo does simple PR-scoped marker find-and-update).

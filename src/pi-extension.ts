@@ -11,6 +11,11 @@ export type ExtensionOptions = {
   testCommand: string | undefined;
   maxTestCommandCalls: number;
   onReport?: (report: ReviewReport) => void;
+  // Appended after the base directive, verbatim, when this run is a
+  // reviewer-lane pass (see reviewer-schema.ts) rather than the default
+  // whole-diff review. Keeps the JSON-only contract and tool gating below
+  // identical between the default review and every reviewer lane.
+  extraDirective?: string;
 };
 
 export const REVIEW_DIRECTIVE_TEMPLATE = (opts: ExtensionOptions): string =>
@@ -131,10 +136,13 @@ export default function registerReviewExtension(pi: any, options: ExtensionOptio
   });
 
   pi.on("before_agent_start", async (_event: any, _ctx: any) => {
+    const content = options.extraDirective
+      ? `${REVIEW_DIRECTIVE_TEMPLATE(options)}\n\n${options.extraDirective}`
+      : REVIEW_DIRECTIVE_TEMPLATE(options);
     return {
       message: {
         customType: "pipeline_directive",
-        content: REVIEW_DIRECTIVE_TEMPLATE(options),
+        content,
         display: "Enforce JSON-only output with required test evidence",
         details: null,
       },
