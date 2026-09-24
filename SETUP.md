@@ -80,6 +80,6 @@ problem, not a review result — see Troubleshooting below.
 |---|---|
 | No comment posted at all | `pull-requests: write` missing from `permissions:`, or `github-token` doesn't have comment access. |
 | Job fails immediately with a configuration error | `test-command` not set, or it contains shell metacharacters (`; \| & < > \` $` or a newline) — it must be a single exact command, see the README's security model. |
-| Job fails with an API/auth error | Secret name doesn't match the provider (`ANTHROPIC_API_KEY` vs `OPENROUTER_API_KEY`), or the secret isn't available (check you didn't switch to `pull_request_target` inadvertently while testing on a fork PR). |
+| Job fails with an API/auth error | Secret name doesn't match the provider (`ANTHROPIC_API_KEY` vs `OPENROUTER_API_KEY`), or the run is for a fork PR where `pull_request` withholds repository secrets by design. |
 | A fork PR from a non-collaborator is not reviewed | By design — the workflow gate filters authors by `author_association`. Fork-triggered `pull_request` runs receive no secrets; reviewing forks safely needs a fork-trust design this action doesn't implement yet. |
 | `uses: b-koop/vette@main` fails to resolve | The action repo is private. Make it public, unless it is organization-owned and shared through the organization's Actions access settings — see Prerequisites. |
