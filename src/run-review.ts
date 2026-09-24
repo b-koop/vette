@@ -335,7 +335,9 @@ export async function runReviewOnce(
   }
 
   const diff = computeDiff(input.baseSha, input.headSha);
-  const { stdout, stderr, status: piExitStatus, spawnError } = invokePi(diff, config, extensionPath);
+  const { stdout, stderr, status: piExitStatus, spawnError } = invokePi(diff, config, extensionPath, {
+    VETTE_REVIEWER_EXTRA_DIRECTIVE: "",
+  });
 
   let report: ReviewReport;
   try {
@@ -366,7 +368,10 @@ export async function runReviewOnce(
 
       try {
         const laneReport = parseAndValidateReviewReport(laneResult.stdout);
-        report = { summary: report.summary, findings: [...report.findings, ...laneReport.findings] };
+        report = {
+          summary: [report.summary, laneReport.summary].filter(Boolean).join("\n\n") || undefined,
+          findings: [...report.findings, ...laneReport.findings],
+        };
       } catch {
         // Fail-closed, matching the default pass above: a reviewer lane is
         // part of the review contract, so its malformed output is a hard

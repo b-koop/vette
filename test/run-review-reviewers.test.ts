@@ -153,7 +153,19 @@ function initGitRepoWithUnicodeRename(): { dir: string } {
 }
 
 /** A fake `pi` that logs each invocation (env flag + call order) and returns a distinguishable report. */
-function installFakePi(binDir: string, logPath: string): void {
+function installFakePi(binDir: string, logPath: string, withSummaries = false): void {
+  const report = withSummaries
+    ? [
+        'if [ -n "$VETTE_REVIEWER_EXTRA_DIRECTIVE" ]; then',
+        `  printf '{"summary":"lane summary","findings":[{"severity":"non-critical","comment":"from-has-extra","test":{"status":"suggested","testName":"t","testCode":"c"}}]}'`,
+        "else",
+        `  printf '{"summary":"default summary","findings":[{"severity":"non-critical","comment":"from-no-extra","test":{"status":"suggested","testName":"t","testCode":"c"}}]}'`,
+        "fi",
+      ]
+    : [
+        `printf '{"findings":[{"severity":"non-critical","comment":"from-%s","test":{"status":"suggested","testName":"t","testCode":"c"}}]}' "$FLAG"`,
+      ];
+
   writeFileSync(
     join(binDir, "pi"),
     [
@@ -162,7 +174,7 @@ function installFakePi(binDir: string, logPath: string): void {
       'FLAG="no-extra"',
       'if [ -n "$VETTE_REVIEWER_EXTRA_DIRECTIVE" ]; then FLAG="has-extra"; fi',
       `echo "$FLAG" >> ${JSON.stringify(logPath)}`,
-      `printf '{"findings":[{"severity":"non-critical","comment":"from-%s","test":{"status":"suggested","testName":"t","testCode":"c"}}]}' "$FLAG"`,
+      ...report,
     ].join("\n") + "\n",
   );
   chmodSync(join(binDir, "pi"), 0o755);
@@ -223,6 +235,37 @@ describe("runReviewOnce reviewer lanes", () => {
     }
   });
 
+  test("ignores an ambient reviewer directive during the default whole-diff run", async () => {
+    const { dir, base, head } = initGitRepo();
+    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
+    const logPath = join(binDir, "calls.log");
+    installFakePi(binDir, logPath);
+
+    const originalCwd = process.cwd();
+    const originalPath = process.env.PATH;
+    const originalDirective = process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE;
+    process.chdir(dir);
+    process.env.PATH = `${binDir}:${originalPath}`;
+    process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE = "stale reviewer directive";
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce(
+        { repository: "o/r", baseSha: base, headSha: head },
+        config,
+        "extension.js",
+        join(dir, "reviewers-does-not-exist"),
+      );
+
+      expect(result.status).toBe("success");
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra"]);
+    } finally {
+      process.chdir(originalCwd);
+      process.env.PATH = originalPath;
+      if (originalDirective === undefined) delete process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE;
+      else process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE = originalDirective;
+    }
+  });
+
   test("runs a matched reviewer lane as a second, scoped invocation and merges its findings", async () => {
     const { dir, base, head } = initGitRepo();
     const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
@@ -253,6 +296,40 @@ describe("runReviewOnce reviewer lanes", () => {
       // First call is the default whole-diff pass (no extra directive env var);
       // second call is the prompt-clarity lane (env var set).
       expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra", "has-extra"]);
+    } finally {
+      process.chdir(originalCwd);
+      process.env.PATH = originalPath;
+    }
+  });
+
+  test("composes default and reviewer-lane summaries while merging findings", async () => {
+    const { dir, base, head } = initGitRepo();
+    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-summary-"));
+    const logPath = join(binDir, "calls.log");
+    installFakePi(binDir, logPath, true);
+
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(
+      join(reviewersDir, "prompt-clarity.md"),
+      ["---", "name: prompt-clarity", "description: d", "when:", "  glob:", '    - "**/*.prompt.md"', "---", "", "body"].join(
+        "\n",
+      ),
+    );
+
+    const originalCwd = process.cwd();
+    const originalPath = process.env.PATH;
+    process.chdir(dir);
+    process.env.PATH = `${binDir}:${originalPath}`;
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
+
+      expect(result.status).toBe("success");
+      if (result.status === "success") {
+        expect(result.report.findings).toHaveLength(2);
+        expect(result.report.summary).toBe("default summary\n\nlane summary");
+      }
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;
