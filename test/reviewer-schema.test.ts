@@ -28,6 +28,9 @@ describe("parseReviewerDefinition", () => {
   test("rejects a misspelled language in when.lang", () => {
     const source = definition('name: typescript-tests\ndescription: d\nwhen:\n  lang:\n    - Typescrpt');
     expect(() => parseReviewerDefinition(source, "x.md")).toThrow(ReviewerDefinitionError);
+    expect(() => parseReviewerDefinition(source, "x.md")).toThrow(
+      /allowed: java, typescript, javascript, python, ruby, go, rust, markdown, yaml/,
+    );
   });
 
   test("rejects a name that isn't lowercase-kebab-case", () => {

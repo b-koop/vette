@@ -1,5 +1,5 @@
 import { parseFrontmatter, FrontmatterError } from "./frontmatter.js";
-import { ALLOWED_DIFF_STATUSES, isSupportedLanguage, type DiffStatus, type ReviewerWhen } from "./file-matcher.js";
+import { ALLOWED_DIFF_STATUSES, isSupportedLanguage, SUPPORTED_LANGUAGES, type DiffStatus, type ReviewerWhen } from "./file-matcher.js";
 
 export type ReviewerDefinition = {
   name: string;
@@ -67,7 +67,7 @@ export function parseReviewerDefinition(source: string, sourcePath: string): Rev
     const invalid = normalized.filter((l) => !isSupportedLanguage(l));
     if (invalid.length > 0) {
       throw new ReviewerDefinitionError(
-        `${sourcePath}: "when.lang" contains invalid value(s): ${invalid.join(", ")}`,
+        `${sourcePath}: "when.lang" contains invalid value(s): ${invalid.join(", ")} (allowed: ${SUPPORTED_LANGUAGES.join(", ")})`,
       );
     }
     when.lang = normalized;
