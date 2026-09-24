@@ -6,11 +6,12 @@ model, and finding schema, see [`README.md`](./README.md).
 
 ## 1. Prerequisites
 
-- **Repo access to the action.** `uses: b-koop/vette@main` only resolves if
-  `b-koop/vette` is public, or your repo is in the same organization and
-  has been granted access to it (`b-koop/vette` Settings > Actions >
-  General > Access). A private repo's actions cannot be referenced from
-  unrelated repos/orgs at all.
+- **Repo access to the action.** `uses: b-koop/vette@main` resolves when
+  `b-koop/vette` is public. If it is private, the action repository must be
+  organization-owned and shared through the organization's Actions access
+  settings; `b-koop/vette` is owned by a personal account, so make it public
+  for use from another repository. Private action repositories cannot be
+  referenced from unrelated repos/orgs without that supported sharing.
 - **A provider API key**, stored as a repo secret:
   - Anthropic directly: `ANTHROPIC_API_KEY`.
   - OpenRouter (set `provider: openrouter`): `OPENROUTER_API_KEY`.
@@ -53,11 +54,12 @@ posting/updating the review comment.
 
 This is the single most important safety setting — don't skip it. With
 `pull_request`, GitHub withholds repo secrets from workflow runs triggered
-by a fork's pull request, and the workflow gate skips fork PRs, so they
-are not reviewed and receive no credentials. `pull_request_target` gives fork PRs access to
-your secrets and would require a fork-trust design this action doesn't
-implement — using it here is unsafe. The example workflow is already
-correctly wired to `pull_request`; keep it that way.
+by a fork's pull request. The workflow gate filters out non-collaborator
+authors based on `author_association`; separately, fork-triggered runs receive
+no credentials. `pull_request_target` gives fork PRs access to your secrets
+and would require a fork-trust design this action doesn't implement — using
+it here is unsafe. The example workflow is already correctly wired to
+`pull_request`; keep it that way.
 
 ## 6. Open a PR and verify it worked
 
@@ -79,5 +81,5 @@ problem, not a review result — see Troubleshooting below.
 | No comment posted at all | `pull-requests: write` missing from `permissions:`, or `github-token` doesn't have comment access. |
 | Job fails immediately with a configuration error | `test-command` not set, or it contains shell metacharacters (`; \| & < > \` $` or a newline) — it must be a single exact command, see the README's security model. |
 | Job fails with an API/auth error | Secret name doesn't match the provider (`ANTHROPIC_API_KEY` vs `OPENROUTER_API_KEY`), or the secret isn't available (check you didn't switch to `pull_request_target` inadvertently while testing on a fork PR). |
-| Fork PRs never get reviewed | By design — see step 5. Reviewing forks safely needs a fork-trust design this action doesn't implement yet. |
-| `uses: b-koop/vette@main` fails to resolve | The action repo is private and your repo doesn't have access — see Prerequisites. |
+| A fork PR from a non-collaborator is not reviewed | By design — the workflow gate filters authors by `author_association`. Fork-triggered `pull_request` runs receive no secrets; reviewing forks safely needs a fork-trust design this action doesn't implement yet. |
+| `uses: b-koop/vette@main` fails to resolve | The action repo is private. Make it public, unless it is organization-owned and shared through the organization's Actions access settings — see Prerequisites. |
