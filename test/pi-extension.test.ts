@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import registerReviewExtension, { REVIEW_DIRECTIVE_TEMPLATE } from "../src/pi-extension.js";
+import { registerReviewExtensionFromEnv } from "../src/pi-extension-entry.js";
 
 type Handler = (event: any, ctx: any) => any;
 
@@ -26,6 +27,13 @@ function makeCtx() {
 }
 
 describe("tool_call gate", () => {
+  test("hosted review phases never expose the configured test command to model-driven shell tools", async () => {
+    const { pi, handlers } = makeMockPi();
+    registerReviewExtensionFromEnv(pi, { VETTE_TEST_COMMAND: "npm test" } as NodeJS.ProcessEnv);
+    const result = await handlers.get("tool_call")!({ toolName: "bash", input: { command: "npm test" } }, {});
+    expect(result?.block).toBe(true);
+  });
+
   test("blocks write and edit unconditionally", async () => {
     const { pi, handlers } = makeMockPi();
     registerReviewExtension(pi as any, { testCommand: "npm test", maxTestCommandCalls: 5 });

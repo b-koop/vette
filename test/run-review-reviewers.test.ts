@@ -9,9 +9,12 @@ import {
   extractDiffForFiles,
   buildReviewerExtraDirective,
   runReviewOnce,
+  deduplicateFindings,
 } from "../src/run-review.js";
 import type { ReviewerDefinition } from "../src/reviewer-schema.js";
+import type { ReviewReport } from "../src/review-schema.js";
 import { loadConfig } from "../src/config.js";
+import { withDurableReview } from "../src/durable-review-store.js";
 
 const SAMPLE_DIFF = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -30,6 +33,114 @@ const SAMPLE_DIFF = [
   "+Always do X unless Y.",
   "",
 ].join("\n");
+
+describe("withDurableReview", () => {
+  test("resumes from the last completed pipeline checkpoint after reopening durable storage", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "vette-durable-resume-"));
+    const original = process.env.VETTE_DURABLE_DIR;
+    process.env.VETTE_DURABLE_DIR = directory;
+    const report: ReviewReport = { findings: [{ severity: "critical", comment: "Expected behavior is missing.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
+    let discoveryRuns = 0;
+    let validationRuns = 0;
+    try {
+      await expect(withDurableReview("repo:12:base:head", async (journal) => {
+        discoveryRuns++;
+        await journal.save("discovered", report);
+        await journal.save("deduplicated", report);
+        throw new Error("simulated process interruption");
+      }, (saved) => ({ status: "success" as const, report: saved }))).rejects.toThrow("simulated process interruption");
+
+      const resumed = await withDurableReview("repo:12:base:head", async (journal) => {
+        expect(await journal.get("discovered")).toEqual(report);
+        expect(await journal.get("deduplicated")).toEqual(report);
+        validationRuns++;
+        await journal.save("validated", report);
+        return { status: "success" as const, report };
+      }, (saved) => ({ status: "success" as const, report: saved }));
+      expect(resumed.report).toEqual(report);
+      expect(discoveryRuns).toBe(1);
+      expect(validationRuns).toBe(1);
+    } finally {
+      if (original === undefined) delete process.env.VETTE_DURABLE_DIR;
+      else process.env.VETTE_DURABLE_DIR = original;
+    }
+  });
+
+  test("reuses a completed report after reopening durable storage for the same revision", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "vette-durable-"));
+    const original = process.env.VETTE_DURABLE_DIR;
+    process.env.VETTE_DURABLE_DIR = directory;
+    const report: ReviewReport = { findings: [{ severity: "critical", comment: "Expected behavior is missing.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
+    let calls = 0;
+    const review = async () => { calls++; return { status: "success" as const, report, exitCode: 4 }; };
+    try {
+      const first = await withDurableReview("repo:12:base:head", review, (saved) => ({ status: "success" as const, report: saved, exitCode: 4 }));
+      const resumed = await withDurableReview("repo:12:base:head", review, (saved) => ({ status: "success" as const, report: saved, exitCode: 4 }));
+      expect(first.report).toEqual(report);
+      expect(resumed.report).toEqual(report);
+      expect(calls).toBe(1);
+    } finally {
+      if (original === undefined) delete process.env.VETTE_DURABLE_DIR;
+      else process.env.VETTE_DURABLE_DIR = original;
+    }
+  });
+
+  test("retries failed PR publication without rerunning the review, then records publication", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "vette-durable-publication-"));
+    const original = process.env.VETTE_DURABLE_DIR;
+    process.env.VETTE_DURABLE_DIR = directory;
+    const report: ReviewReport = { findings: [{ severity: "critical", comment: "The selected item should remain visible.", test: { status: "suggested", testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" } }] };
+    let reviewRuns = 0;
+    let publishRuns = 0;
+    const review = async () => { reviewRuns++; return { status: "success" as const, report, exitCode: 4 }; };
+    const restore = (saved: ReviewReport) => ({ status: "success" as const, report: saved, exitCode: 4 });
+    try {
+      await expect(withDurableReview("repo:12:base:head", review, restore, async () => {
+        publishRuns++;
+        throw new Error("simulated GitHub outage");
+      })).rejects.toThrow("simulated GitHub outage");
+
+      const resumed = await withDurableReview("repo:12:base:head", review, restore, async () => { publishRuns++; });
+      const completed = await withDurableReview("repo:12:base:head", review, restore, async () => { publishRuns++; });
+      expect(resumed.report).toEqual(report);
+      expect(completed.report).toEqual(report);
+      expect(reviewRuns).toBe(1);
+      expect(publishRuns).toBe(2);
+    } finally {
+      if (original === undefined) delete process.env.VETTE_DURABLE_DIR;
+      else process.env.VETTE_DURABLE_DIR = original;
+    }
+  });
+});
+
+describe("deduplicateFindings", () => {
+  test("merges repeated lane findings case-insensitively and keeps executed test evidence and highest severity", () => {
+    const report = deduplicateFindings({ findings: [
+      { severity: "non-critical", file: "src/a.ts", line: 4, comment: " The result should remain visible. ", test: { status: "suggested", testName: "result stays visible", testCode: "expect(x).toBe(true)" } },
+      { severity: "critical", file: "src/a.ts", line: 4, comment: "the result should remain visible.", test: { status: "executed", testName: "result stays visible", testCode: "expect(x).toBe(true)", command: "npm test" } },
+    ] });
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0]?.severity).toBe("critical");
+    expect(report.findings[0]?.test.status).toBe("executed");
+  });
+
+  test("normalizes repeated internal whitespace and newlines in finding comments", () => {
+    const report = deduplicateFindings({ findings: [
+      { severity: "non-critical", file: "src/a.ts", line: 4, comment: "The result should remain visible.", test: { status: "suggested", testName: "result stays visible", testCode: "expect(x).toBe(true)" } },
+      { severity: "non-critical", file: "src/a.ts", line: 4, comment: "The  result\nshould   remain visible.", test: { status: "suggested", testName: "result stays visible", testCode: "expect(x).toBe(true)" } },
+    ] });
+    expect(report.findings).toHaveLength(1);
+  });
+
+  test("keeps findings with different locations or expectations separate", () => {
+    const report = deduplicateFindings({ findings: [
+      { severity: "critical", file: "src/a.ts", line: 4, comment: "Expected A", test: { status: "suggested", testName: "a", testCode: "a" } },
+      { severity: "critical", file: "src/a.ts", line: 5, comment: "Expected A", test: { status: "suggested", testName: "a", testCode: "a" } },
+      { severity: "critical", file: "src/a.ts", line: 4, comment: "Expected B", test: { status: "suggested", testName: "b", testCode: "b" } },
+    ] });
+    expect(report.findings).toHaveLength(3);
+  });
+});
 
 describe("splitDiffByFile / extractDiffForFiles", () => {
   test("splits a multi-file unified diff keyed by the post-change path", () => {
@@ -173,7 +284,8 @@ function installFakePi(binDir: string, logPath: string, withSummaries = false): 
       "cat > /dev/null",
       'FLAG="no-extra"',
       'if [ -n "$VETTE_REVIEWER_EXTRA_DIRECTIVE" ]; then FLAG="has-extra"; fi',
-      `echo "$FLAG" >> ${JSON.stringify(logPath)}`,
+      `echo "$VETTE_REVIEW_STAGE:$FLAG" >> ${JSON.stringify(logPath)}`,
+      'if [ "$VETTE_REVIEW_STAGE" = "validate" ]; then printf \'%s\' "$VETTE_VALIDATION_CANDIDATES"; exit 0; fi',
       ...report,
     ].join("\n") + "\n",
   );
@@ -181,6 +293,50 @@ function installFakePi(binDir: string, logPath: string, withSummaries = false): 
 }
 
 describe("runReviewOnce reviewer lanes", () => {
+  test("runs one isolated test when overlapping review lanes report the same expectation", async () => {
+    const { dir, base, head } = initGitRepo();
+    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-pipeline-"));
+    const logPath = join(binDir, "order.log");
+    const adapterInputPath = join(binDir, "adapter-input.json");
+    const finding = { severity: "non-critical", comment: "The updated selection should remain visible.", file: "src.ts", line: 1, test: { status: "suggested", testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" } };
+    writeFileSync(join(binDir, "pi"), [
+      "#!/bin/sh",
+      "cat > /dev/null",
+      `echo \"$VETTE_REVIEW_STAGE\" >> ${JSON.stringify(logPath)}`,
+      `if [ \"$VETTE_REVIEW_STAGE\" = \"validate\" ]; then printf '%s' \"$VETTE_VALIDATION_CANDIDATES\"; else printf '%s' '${JSON.stringify({ findings: [finding] }).replaceAll("'", "'\\''")}'; fi`,
+    ].join("\n") + "\n");
+    chmodSync(join(binDir, "pi"), 0o755);
+    writeFileSync(join(binDir, "vette-adapter"), [
+      "#!/bin/sh",
+      `cat > ${JSON.stringify(adapterInputPath)}`,
+      `echo adapter >> ${JSON.stringify(logPath)}`,
+      `printf '%s' '{\"results\":[{\"finding\":0,\"outcome\":\"failed\",\"outputExcerpt\":\"Expected failure reproduced\"}]}'`,
+    ].join("\n") + "\n");
+    chmodSync(join(binDir, "vette-adapter"), 0o755);
+
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(join(reviewersDir, "core.md"), ["---", "name: core", "description: d", "when:", "  glob:", '    - "**/*.ts"', "---", "review"].join("\n"));
+    const originalCwd = process.cwd();
+    const originalPath = process.env.PATH;
+    process.chdir(dir);
+    process.env.PATH = `${binDir}:${originalPath}`;
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "vette-adapter" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
+      expect(result.status).toBe("success");
+      if (result.status === "success") {
+        expect(result.report.findings).toHaveLength(1);
+        expect(result.report.findings[0]?.test).toMatchObject({ status: "executed", outcome: "failed", command: "vette-adapter" });
+      }
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover", "discover", "validate", "adapter"]);
+      const adapterInput = JSON.parse(readFileSync(adapterInputPath, "utf8"));
+      expect(adapterInput.findings).toHaveLength(1);
+    } finally {
+      process.chdir(originalCwd);
+      process.env.PATH = originalPath;
+    }
+  });
   test("rejects malformed reviewer configuration before invoking the default model review", async () => {
     const { dir, base, head } = initGitRepo();
     const binDir = mkdtempSync(join(tmpdir(), "vette-bin-invalid-reviewer-"));
@@ -228,7 +384,7 @@ describe("runReviewOnce reviewer lanes", () => {
       if (result.status === "success") {
         expect(result.report.findings).toHaveLength(1);
       }
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra"]);
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;
@@ -257,7 +413,7 @@ describe("runReviewOnce reviewer lanes", () => {
       );
 
       expect(result.status).toBe("success");
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra"]);
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;
@@ -293,9 +449,8 @@ describe("runReviewOnce reviewer lanes", () => {
       if (result.status === "success") {
         expect(result.report.findings).toHaveLength(2);
       }
-      // First call is the default whole-diff pass (no extra directive env var);
-      // second call is the prompt-clarity lane (env var set).
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra", "has-extra"]);
+      // Discovery runs globally and in each matching lane before the validation pass.
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "discover:has-extra", "validate:has-extra"]);
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;
@@ -358,7 +513,7 @@ describe("runReviewOnce reviewer lanes", () => {
       const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
 
       expect(result.status).toBe("success");
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["no-extra"]);
+      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;

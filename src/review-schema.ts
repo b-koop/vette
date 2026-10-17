@@ -13,6 +13,7 @@ export type ExecutedTestEvidence = {
   testName: string;
   testCode: string;
   command: string;
+  outcome?: "passed" | "failed";
   outputExcerpt?: string;
 };
 
@@ -37,6 +38,12 @@ export type ReviewReport = {
   findings: Finding[];
 };
 
+export type ReviewStage = "discovered" | "deduplicated" | "validated" | "published";
+export type ReviewJournal = {
+  get(stage: ReviewStage): Promise<ReviewReport | undefined>;
+  save(stage: ReviewStage, report: ReviewReport): Promise<void>;
+};
+
 function isNonEmptyString(x: unknown): x is string {
   return typeof x === "string" && x.trim().length > 0;
 }
@@ -51,6 +58,7 @@ function isTestEvidence(x: unknown): x is TestEvidence {
 
   if (v.status === "executed") {
     if (!isNonEmptyString(v.command)) return false;
+    if (v.outcome !== undefined && v.outcome !== "passed" && v.outcome !== "failed") return false;
     if ("outputExcerpt" in v && v.outputExcerpt !== undefined) {
       if (typeof v.outputExcerpt !== "string") return false;
       if (v.outputExcerpt.length > MAX_OUTPUT_EXCERPT_LENGTH) return false;

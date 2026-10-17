@@ -11,7 +11,8 @@ const criticalFinding: Finding = {
     status: "executed",
     testName: "rejects negative quantity",
     testCode: "test(...)",
-    command: "npm test",
+    command: "vette-test-adapter",
+    outcome: "failed",
     outputExcerpt: "FAIL discount.test.ts",
   },
 };
@@ -120,6 +121,8 @@ describe("postOrUpdateReviewComment", () => {
     expect(inlineCall?.args).toContain("line=47");
     expect(inlineCall?.args).toContain("commit_id=deadbeef");
     expect(inlineCall?.input).toContain("negative quantity");
+    expect(inlineCall?.input).toContain("test(...)");
+    expect(inlineCall?.input).toContain("Isolated test adapter: failed via `vette-test-adapter`");
 
     // body must be posted via -F (typed field, supports @- stdin), not -f
     // (raw literal field, which would post the literal string "@-").
