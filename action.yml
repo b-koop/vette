@@ -15,16 +15,27 @@ inputs:
     default: "anthropic/claude-sonnet-5"
   api-key:
     description: >-
-      API key passed to the pi CLI's --api-key flag. Optional: leave empty to let pi auto-detect
-      credentials from the provider's standard env var (e.g. ANTHROPIC_API_KEY, OPENROUTER_API_KEY).
+      Optional API key, read from the environment and forwarded through the provider's standard environment variable when known
+      (e.g. ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY). Prefer setting that provider variable directly; never put a key literal in workflow YAML.
+    required: false
+    default: ""
+  durable-dir:
+    description: >-
+      Directory for pi-durable JSONL checkpoints. Set this to persistent storage to resume across process restarts;
+      defaults to the runner temp directory.
     required: false
     default: ""
   test-command:
     description: >-
-      The single allowlisted shell command the review agent may run to validate findings
-      against this repository's existing test suite (e.g. "npm test", "bun test", "pytest").
-      Required: the action fails with a configuration error if this is not set.
+      The repository's test command, passed as data to the isolated test adapter; never executed directly by the review agent.
+      Required for adapter context (e.g. "npm test", "bun test", "pytest").
     required: true
+  test-adapter:
+    description: >-
+      Optional trusted executable name available on PATH. Receives test code on stdin and must execute it in an isolated,
+      secret-free environment; without it all generated tests remain suggestions.
+    required: false
+    default: ""
   fail-on:
     description: "Minimum severity that fails the check: 'critical' or 'none' (never fail the job)."
     required: false
@@ -37,10 +48,6 @@ inputs:
     description: "Token used by the gh CLI to post/update the PR comment."
     required: false
     default: "${{ github.token }}"
-  max-test-command-calls:
-    description: "Maximum number of times the agent may invoke the allowlisted test command in one run."
-    required: false
-    default: "5"
   thinking:
     description: >-
       Reasoning effort passed to pi's --thinking flag (off, minimal, low, medium, high, xhigh, max).
@@ -82,13 +89,10 @@ runs:
       env:
         # API keys/tokens: read from the environment inside cli.ts, never
         # passed as CLI arguments (which would be visible in process
-        # listings / CI-echoed commands). test-command and
-        # max-test-command-calls are also env-only: they must reach the `pi`
-        # child process's own config load (see src/pi-extension-entry.ts),
-        # so they can't be CLI-arg-only the way provider/model/thinking are.
+        # listings / CI-echoed commands). Adapter and test settings remain
+        # environment-only and never pass through the model CLI.
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
-        INPUT_MAX_TEST_COMMAND_CALLS: ${{ inputs.max-test-command-calls }}
         GH_TOKEN: ${{ inputs.github-token }}
         VETTE_WORKSPACE: ${{ github.workspace }}
         VETTE_REPOSITORY: ${{ github.repository }}
@@ -96,6 +100,8 @@ runs:
         VETTE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         VETTE_PR_NUMBER: ${{ github.event.pull_request.number }}
         VETTE_TEST_COMMAND: ${{ inputs.test-command }}
+        VETTE_TEST_ADAPTER: ${{ inputs.test-adapter }}
+        VETTE_DURABLE_DIR: ${{ inputs.durable-dir }}
         # Everything else below is passed to cli.js as an actual --flag
         # argument by scripts/run.sh, not read back out of an env var by
         # cli.ts — see src/cli.ts --help.

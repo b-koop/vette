@@ -23,7 +23,6 @@ describe("loadConfig", () => {
     expect(config.testCommand).toBe("npm test");
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
-    expect(config.maxTestCommandCalls).toBe(5);
     // Unset, not "medium": --thinking is only passed to pi when the caller
     // explicitly asks for a level, so an unconfigured run doesn't force one.
     expect(config.thinking).toBeUndefined();
@@ -54,9 +53,15 @@ describe("loadConfig", () => {
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
   });
 
-  test("reads testCommand from env/input, required so that it also reaches the pi child process's own config load", () => {
+  test("reads testCommand from env/input for the isolated adapter context", () => {
     expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test" })).testCommand).toBe("npm test");
     expect(loadConfig(envWith({ INPUT_TEST_COMMAND: "bun test" })).testCommand).toBe("bun test");
+  });
+
+  test("accepts only a PATH executable name for the isolated test adapter", () => {
+    expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "vette-test-adapter" })).testAdapter).toBe("vette-test-adapter");
+    expect(() => loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "./run-adapter.sh" }))).toThrow(ConfigError);
+    expect(() => loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "adapter --unsafe" }))).toThrow(ConfigError);
   });
 
   test("hard-errors when test-command is missing", () => {
@@ -79,11 +84,6 @@ describe("loadConfig", () => {
     expect(loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", GITHUB_TOKEN: "b" })).githubToken).toBe("b");
   });
 
-  test("rejects a non-numeric max-test-command-calls", () => {
-    expect(() =>
-      loadConfig(envWith({ VETTE_TEST_COMMAND: "npm test", VETTE_MAX_TEST_COMMAND_CALLS: "abc" })),
-    ).toThrow(ConfigError);
-  });
 });
 
 describe("isValidThinkingLevel", () => {

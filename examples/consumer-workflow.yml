@@ -16,6 +16,12 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
+# pi-durable JSONL state is single-writer. Serialize reviews for each PR;
+# disable cancellation so an in-progress checkpoint can close cleanly.
+concurrency:
+  group: vette-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   pull-requests: write
@@ -33,8 +39,8 @@ jobs:
         with:
           fetch-depth: 200
 
-      # b-koop/vette must be public (or your repo granted org-level access)
-      # for this to resolve — see SETUP.md prerequisites.
+      # b-koop/vette must be public for this to resolve — see SETUP.md
+      # prerequisites.
       - uses: b-koop/vette@main # pin to a released tag once this repo cuts one; it's private, so consuming repos need access
         with:
           model: "anthropic/claude-sonnet-5"

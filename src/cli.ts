@@ -11,6 +11,7 @@ import {
   ALLOWED_FAIL_ON,
 } from "./config.js";
 import { runReviewOnce } from "./run-review.js";
+import { withDurableReview } from "./durable-review-store.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,8 +57,9 @@ function printUsage(exitCode: number): never {
       "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
       "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
       "",
-      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required: it must reach the",
-      "pi child process's own config load, so it cannot be a CLI-only flag. Configuration fails with no test-command set.",
+      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required as adapter input.",
+      "Set VETTE_TEST_ADAPTER to a trusted executable name on PATH to execute generated tests in its isolated sandbox.",
+      "Without an adapter, generated test code is posted as a suggestion and is not executed."
     ].join("\n"),
   );
   process.exit(exitCode);
@@ -124,10 +126,28 @@ async function main(): Promise<void> {
   }
 
   const extensionPath = path.join(__dirname, "pi-extension-entry.js");
-  const result = await runReviewOnce(
-    { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined },
-    config,
-    extensionPath,
+  const reviewInput = { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined };
+  const runKey = `${repository}:${prArg ?? "cli"}:${baseSha}:${headSha}`;
+  const [owner, repo] = repository.split("/");
+  const publish = prArg && config.githubToken && owner && repo
+    ? async (reviewResult: Awaited<ReturnType<typeof runReviewOnce>>) => {
+        if (reviewResult.status !== "success") return;
+        const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({
+          owner,
+          repo,
+          prNumber: Number(prArg),
+          headSha,
+          report: reviewResult.report,
+          postSeverities: config.postSeverities,
+        });
+        console.error(`PR comment ${action}. ${inlinePosted} finding(s) posted inline, ${summaryOnly} in the summary.`);
+      }
+    : undefined;
+  const result = await withDurableReview(
+    runKey,
+    (journal) => runReviewOnce(reviewInput, config, extensionPath, undefined, journal),
+    (report) => ({ status: "success" as const, report, exitCode: report.findings.some((finding) => finding.severity === "critical") ? 4 : 0 }),
+    publish,
   );
 
   if (result.status === "empty-diff") {
@@ -156,21 +176,6 @@ async function main(): Promise<void> {
   }
 
   console.log(JSON.stringify(result.report, null, 2));
-
-  if (prArg && config.githubToken) {
-    const [owner, repo] = repository.split("/");
-    if (owner && repo) {
-      const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({
-        owner,
-        repo,
-        prNumber: Number(prArg),
-        headSha,
-        report: result.report,
-        postSeverities: config.postSeverities,
-      });
-      console.error(`PR comment ${action}. ${inlinePosted} finding(s) posted inline, ${summaryOnly} in the summary.`);
-    }
-  }
 
   if (config.failOn === "critical" && result.exitCode === 4) {
     process.exit(4);
