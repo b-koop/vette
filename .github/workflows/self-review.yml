@@ -1,13 +1,11 @@
 name: Self review
 
-# Dogfoods this action against its own pull requests, via OpenRouter. Uses
-# `pull_request` (not `pull_request_target`) so PRs from forks never
-# receive OPENROUTER_API_KEY / GITHUB_TOKEN — see
-# examples/consumer-workflow.yml for the guardrail this relies on.
+# Dogfoods this action against its own pull requests, using the Pi SDK
+# in-process with OpenRouter. `pull_request` withholds secrets from forks;
+# the job skips fork-originated PRs rather than running without a model key.
 #
-# Requires an OPENROUTER_API_KEY repo secret (Settings > Secrets and
-# variables > Actions) to actually produce findings; without it the run
-# will fail once it reaches the pi CLI call.
+# Requires an OPENROUTER_API_KEY repository secret (Settings > Secrets and
+# variables > Actions).
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -24,7 +22,7 @@ jobs:
     # the PR author's relationship to the repo, not the actor triggering the
     # event, so this can't be spoofed by re-running/approving someone else's
     # workflow run.
-    if: contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.pull_request.author_association)
+    if: contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.pull_request.author_association) && github.event.pull_request.head.repo.fork == false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,7 +31,7 @@ jobs:
       - uses: ./
         with:
           provider: openrouter
-          model: "z-ai/glm-latest"
+          model: "anthropic/claude-sonnet-4.5"
           test-command: "bun test"
           fail-on: "critical"
         env:
