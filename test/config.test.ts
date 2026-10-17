@@ -23,8 +23,7 @@ describe("loadConfig", () => {
     expect(config.testCommand).toBe("npm test");
     expect(config.failOn).toBe("critical");
     expect(config.postSeverities).toEqual(new Set(["critical", "non-critical"]));
-    // Unset, not "medium": --thinking is only passed to pi when the caller
-    // explicitly asks for a level, so an unconfigured run doesn't force one.
+    // Unset by default so the SDK uses the selected provider's default effort.
     expect(config.thinking).toBeUndefined();
   });
 

@@ -1,0 +1,44 @@
+name: Vette review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  vette-review:
+    if: contains(fromJSON('["COLLABORATOR","MEMBER","OWNER"]'), github.event.pull_request.author_association) && github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Vette review
+        id: vette
+        uses: ./
+        with:
+          provider: anthropic
+          model: claude-sonnet-4-5
+          test-command: bun test
+          github-token: ${{ github.token }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+      - name: Save review report
+        if: always() && steps.vette.outputs.result != ''
+        env:
+          REPORT: ${{ steps.vette.outputs.result }}
+        run: |
+          mkdir -p ci
+          printf '%s\n' "$REPORT" > ci/vette-review-report.json
+
+      - name: Upload report
+        if: always() && steps.vette.outputs.result != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: vette-review-report
+          path: ci/vette-review-report.json

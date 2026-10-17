@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import path from "path";
-import { fileURLToPath } from "url";
 import {
   loadConfig,
   ConfigError,
@@ -13,8 +11,6 @@ import {
 import { runReviewOnce } from "./run-review.js";
 import { withDurableReview } from "./durable-review-store.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Returns the value following `flag` in argv, or undefined if `flag` isn't
@@ -47,14 +43,14 @@ function printUsage(exitCode: number): never {
       "",
       "Options:",
       "  --pr <number>            Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
-      "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
-      "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
-      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: unset (pi's own default; --thinking is only passed to pi when this is set).`,
+      "  --provider <name>        Provider in the Pi SDK catalog (e.g. anthropic, openrouter, openai). Default: infer from model.",
+      "  --model <id>             Model in the Pi SDK catalog. Default: anthropic/claude-sonnet-5.",
+      `  --thinking <level>       Reasoning effort (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: SDK provider default.`,
       `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
       "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",
       "  --help",
       "",
-      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
+      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
       "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
       "",
       "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required as adapter input.",
@@ -125,7 +121,6 @@ async function main(): Promise<void> {
     }
   }
 
-  const extensionPath = path.join(__dirname, "pi-extension-entry.js");
   const reviewInput = { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined };
   const runKey = `${repository}:${prArg ?? "cli"}:${baseSha}:${headSha}`;
   const [owner, repo] = repository.split("/");
@@ -145,7 +140,7 @@ async function main(): Promise<void> {
     : undefined;
   const result = await withDurableReview(
     runKey,
-    (journal) => runReviewOnce(reviewInput, config, extensionPath, undefined, journal),
+    (journal) => runReviewOnce(reviewInput, config, undefined, journal),
     (report) => ({ status: "success" as const, report, exitCode: report.findings.some((finding) => finding.severity === "critical") ? 4 : 0 }),
     publish,
   );
@@ -156,22 +151,14 @@ async function main(): Promise<void> {
   }
 
   if (result.status === "malformed-output") {
-    const laneNote = result.reviewer ? ` (reviewer lane: ${result.reviewer})` : "";
-    console.error(`Review agent produced malformed output${laneNote} (pi exit status: ${result.piExitStatus}):`);
-    if (result.spawnError) {
-      console.error(`Failed to launch pi: ${result.spawnError}`);
+    const stage = result.reviewer ? ` during ${result.reviewer}` : "";
+    console.error(`Review failed${stage}:`);
+    if (result.error) console.error(`Model request failed: ${result.error}`);
+    if (result.responsePreview) {
+      console.error("--- model response (first 8000 chars) ---");
+      console.error(result.responsePreview);
     }
-    if (result.stderr) {
-      console.error("--- pi stderr ---");
-      console.error(result.stderr);
-    }
-    if (result.stdoutPreview) {
-      console.error("--- pi stdout (first 8000 chars) ---");
-      console.error(result.stdoutPreview);
-    }
-    if (!result.spawnError && !result.stderr && !result.stdoutPreview) {
-      console.error("pi produced no output on stdout or stderr and no spawn error was captured.");
-    }
+    if (!result.error && !result.responsePreview) console.error("The model returned no usable report.");
     process.exit(3);
   }
 

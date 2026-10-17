@@ -5,18 +5,18 @@ author: "Benjamin Koop"
 inputs:
   provider:
     description: >-
-      Provider name passed to the pi CLI's --provider flag (e.g. "anthropic", "openrouter", "openai").
-      Optional: leave empty to let `model` (or pi's own default) determine the provider.
+      Provider in the Pi SDK model catalog (e.g. "anthropic", "openrouter", "openai").
+      Optional: leave empty to infer the provider from `model`.
     required: false
     default: ""
   model:
-    description: "Model identifier passed to the pi CLI (e.g. anthropic/claude-sonnet-5, or a bare id like z-ai/glm-latest when provider is set to openrouter)."
+    description: "Model identifier from the Pi SDK catalog (e.g. anthropic/claude-sonnet-4-5, or a bare id when provider is set)."
     required: false
     default: "anthropic/claude-sonnet-5"
   api-key:
     description: >-
-      Optional API key, read from the environment and forwarded through the provider's standard environment variable when known
-      (e.g. ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY). Prefer setting that provider variable directly; never put a key literal in workflow YAML.
+      Optional API key supplied to the Pi SDK in memory. Prefer setting the provider's standard environment variable directly
+      (e.g. ANTHROPIC_API_KEY, OPENROUTER_API_KEY, OPENAI_API_KEY); never put a key literal in workflow YAML.
     required: false
     default: ""
   durable-dir:
@@ -50,8 +50,8 @@ inputs:
     default: "${{ github.token }}"
   thinking:
     description: >-
-      Reasoning effort passed to pi's --thinking flag (off, minimal, low, medium, high, xhigh, max).
-      Optional: leave empty to let pi use its own default rather than forcing a level on every run.
+      Reasoning effort supported by the selected provider (off, minimal, low, medium, high, xhigh, max).
+      Optional: leave empty to use the provider default.
     required: false
     default: ""
 
@@ -63,9 +63,6 @@ outputs:
 runs:
   using: "composite"
   steps:
-    - name: Install pi CLI
-      shell: bash
-      run: npm i -g --ignore-scripts @earendil-works/pi-coding-agent
 
     - name: Install bun
       shell: bash
@@ -87,10 +84,9 @@ runs:
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        # API keys/tokens: read from the environment inside cli.ts, never
-        # passed as CLI arguments (which would be visible in process
-        # listings / CI-echoed commands). Adapter and test settings remain
-        # environment-only and never pass through the model CLI.
+        # Provider keys and GitHub tokens stay in environment variables.
+        # The Pi SDK receives credentials from these env values; neither
+        # secrets nor adapter settings are passed as CLI arguments.
         INPUT_API_KEY: ${{ inputs.api-key }}
         INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
         GH_TOKEN: ${{ inputs.github-token }}

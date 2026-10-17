@@ -15,10 +15,8 @@ export type Config = {
   provider: string | undefined;
   model: string;
   apiKey: string | undefined;
-  // Unset by default: pi is only invoked with --thinking when the caller
-  // explicitly asks for a level (via --thinking or the `thinking` action
-  // input), so an unconfigured run gets pi's own default behavior rather
-  // than this tool silently forcing "medium" on every invocation.
+  // Unset by default: vette omits the thinking override unless the caller
+  // explicitly supplies one, preserving the selected provider's default.
   thinking: ThinkingLevel | undefined;
   testCommand: string | undefined;
   testAdapter: string | undefined;
@@ -71,14 +69,12 @@ export function parsePostSeverities(raw: string): Set<PostSeverity> {
 
 /**
  * Loads the parts of Config that must come from the environment: secrets
- * (apiKey, githubToken), which should never appear in process argv, and
- * test/adapter settings, which are passed to the isolated validation adapter
- * rather than to the model CLI. Everything
- * else (provider, model, failOn, postSeverities, thinking) is deliberately
- * NOT read here — those are set only via CLI arguments in cli.ts, each with
- * its own fixed default below, so `vette-review --help` is the single
- * source of truth for how to configure a run rather than a mix of flags and
- * implicit env lookups.
+ * (apiKey, githubToken), which must never appear in process argv, and
+ * test/adapter settings, which are passed to the isolated validation adapter.
+ * Everything else (provider, model, failOn, postSeverities, thinking) is
+ * deliberately NOT read here — those are set only via CLI arguments in
+ * cli.ts, each with its own fixed default below, so `vette-review --help`
+ * remains the source of truth for how to configure a run.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");

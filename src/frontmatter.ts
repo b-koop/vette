@@ -22,8 +22,7 @@ function unquote(value: string): string {
  * `description`, and `when.<category>: string[]`). This is not a general
  * YAML parser on purpose — a hand-rolled parser scoped to this exact shape
  * avoids taking on a full YAML dependency (and its parsing-surface risk)
- * for a handful of flat lists, matching this repo's dependency-free stance
- * (see pi-extension.ts).
+ * for a handful of flat lists.
  */
 export function parseFrontmatter(source: string): ParsedFrontmatter {
   const lines = source.replace(/\r\n/g, "\n").split("\n");

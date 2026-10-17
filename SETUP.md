@@ -17,9 +17,7 @@ model, and finding schema, see [`README.md`](./README.md).
   - OpenRouter (`provider: openrouter`): `OPENROUTER_API_KEY`.
   - OpenAI (`provider: openai`): `OPENAI_API_KEY`.
 
-  See the README's [provider examples](./README.md#usage) and [inputs table](./README.md#inputs) for the full
-  provider → env var mapping (`resolveApiKeyEnvVar` in `src/run-review.ts`
-  is the source of truth).
+  See the README's [provider examples](./README.md#usage) and [inputs table](./README.md#inputs) for the provider → environment-variable mapping. The Pi SDK resolves models from its bundled catalog; the `pi` CLI is not installed or invoked.
 - **A test command** your repo can run non-interactively in CI (e.g.
   `npm test`, `bun test`, `pytest`) — required and passed as data to an optional adapter.
 - **Optional isolated test adapter.** Install a trusted executable on `PATH` and set `test-adapter`. It must isolate generated code from secrets, network access, and writable checkout files. Without an adapter, generated tests remain suggestions.
@@ -56,14 +54,12 @@ posting/updating the review comment.
 
 ## 5. Use `pull_request`, not `pull_request_target`
 
-This is the single most important safety setting — don't skip it. With
-`pull_request`, GitHub withholds repo secrets from workflow runs triggered
-by a fork's pull request. The workflow gate filters out non-collaborator
-authors based on `author_association`; separately, fork-triggered runs receive
-no repository secrets. `pull_request_target` gives fork PRs access to your secrets
-and would require a fork-trust design this action doesn't implement — using
-it here is unsafe. The example workflow is already correctly wired to
-`pull_request`; keep it that way.
+This is the single most important safety setting — don't skip it. The
+workflow uses `pull_request`, filters to authors with repository access, and
+skips fork-originated runs because GitHub withholds repository secrets from
+them. Vette cannot make a model review without provider credentials. Never
+switch to `pull_request_target` to give fork-controlled code access to secrets;
+safe fork review needs a trust design this action doesn't implement.
 
 ## 6. Open a PR and verify it worked
 

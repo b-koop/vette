@@ -10,11 +10,151 @@ import {
   buildReviewerExtraDirective,
   runReviewOnce,
   deduplicateFindings,
+  type ReviewModelRunner,
 } from "../src/run-review.js";
 import type { ReviewerDefinition } from "../src/reviewer-schema.js";
 import type { ReviewReport } from "../src/review-schema.js";
 import { loadConfig } from "../src/config.js";
 import { withDurableReview } from "../src/durable-review-store.js";
+function createFinding(comment: string, file = "src.ts", line = 1) {
+  return {
+    severity: "non-critical" as const,
+    comment,
+    file,
+    line,
+    test: { status: "suggested" as const, testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" },
+  };
+}
+
+function createReviewRunner(
+  reports: Record<string, ReviewReport>,
+  requests: Parameters<ReviewModelRunner>[0][] = [],
+): ReviewModelRunner {
+  return async (request) => {
+    requests.push(request);
+    const report = reports[request.stage];
+    if (!report) throw new Error(`No test report configured for ${request.stage}`);
+    return JSON.stringify(report);
+  };
+}
+
+describe("runReviewOnce reviewer lanes", () => {
+  test("deduplicates overlapping findings before validating and executing one test", async () => {
+    const { dir, base, head } = initGitRepo();
+    const adapterDir = mkdtempSync(join(tmpdir(), "vette-adapter-"));
+    const adapterInputPath = join(adapterDir, "adapter-input.json");
+    const finding = createFinding("The updated selection should remain visible.");
+    const requests: Parameters<ReviewModelRunner>[0][] = [];
+    const runner = createReviewRunner({
+      discover: { findings: [finding] },
+      "discover:core": { findings: [finding] },
+      validate: { findings: [finding] },
+    }, requests);
+    writeFileSync(join(adapterDir, "vette-adapter"), [
+      "#!/bin/sh",
+      `cat > ${JSON.stringify(adapterInputPath)}`,
+      `printf '%s' '{\"results\":[{\"finding\":0,\"outcome\":\"failed\",\"outputExcerpt\":\"Expected failure reproduced\"}]}'`,
+    ].join("\n") + "\n");
+    chmodSync(join(adapterDir, "vette-adapter"), 0o755);
+
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(join(reviewersDir, "core.md"), ["---", "name: core", "description: d", "when:", "  glob:", '    - "**/*.ts"', "---", "review"].join("\n"));
+    const originalCwd = process.cwd();
+    const originalPath = process.env.PATH;
+    process.chdir(dir);
+    process.env.PATH = `${adapterDir}:${originalPath}`;
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "vette-adapter" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, reviewersDir, undefined, runner);
+      expect(result.status).toBe("success");
+      if (result.status === "success") {
+        expect(result.report.findings).toHaveLength(1);
+        expect(result.report.findings[0]?.test).toMatchObject({ status: "executed", outcome: "failed", command: "vette-adapter" });
+      }
+      expect(requests.map((request) => request.stage)).toEqual(["discover", "discover:core", "validate"]);
+      expect(JSON.parse(readFileSync(adapterInputPath, "utf8")).findings).toHaveLength(1);
+    } finally {
+      process.chdir(originalCwd);
+      process.env.PATH = originalPath;
+    }
+  });
+
+  test("rejects malformed reviewer configuration before requesting model work", async () => {
+    const { dir, base, head } = initGitRepo();
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(join(reviewersDir, "invalid.md"), ["---", "name: invalid", "---", "body"].join("\n"));
+    const requests: Parameters<ReviewModelRunner>[0][] = [];
+    const runner = createReviewRunner({}, requests);
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      await expect(
+        runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, reviewersDir, undefined, runner),
+      ).rejects.toThrow(/description/);
+      expect(requests).toHaveLength(0);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+
+  test("keeps reviewer lanes scoped and combines their findings and summaries", async () => {
+    const { dir, base, head } = initGitRepo();
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(join(reviewersDir, "prompt-clarity.md"), ["---", "name: prompt-clarity", "description: d", "when:", "  glob:", '    - "**/*.prompt.md"', "---", "", "body"].join("\n"));
+    const defaultFinding = createFinding("The changed selection should remain visible.");
+    const laneFinding = createFinding("The prompt should state when the setting applies.", "guide.prompt.md");
+    const requests: Parameters<ReviewModelRunner>[0][] = [];
+    const runner = createReviewRunner({
+      discover: { summary: "default summary", findings: [defaultFinding] },
+      "discover:prompt-clarity": { summary: "lane summary", findings: [laneFinding] },
+      validate: { findings: [defaultFinding, laneFinding] },
+    }, requests);
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, reviewersDir, undefined, runner);
+      expect(result.status).toBe("success");
+      if (result.status === "success") {
+        expect(result.report.findings).toHaveLength(2);
+        expect(result.report.summary).toBe("default summary\n\nlane summary");
+      }
+      const lanePrompt = requests.find((request) => request.stage === "discover:prompt-clarity")?.userPrompt ?? "";
+      expect(lanePrompt).toContain("guide.prompt.md");
+      expect(lanePrompt).not.toContain("src.ts");
+      expect(requests.map((request) => request.stage)).toEqual(["discover", "discover:prompt-clarity", "validate"]);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+
+  test("does not invoke lanes that match no changed files", async () => {
+    const { dir, base, head } = initGitRepo();
+    const reviewersDir = join(dir, "reviewers");
+    mkdirSync(reviewersDir);
+    writeFileSync(join(reviewersDir, "java-only.md"), ["---", "name: java-only", "description: d", "when:", "  glob:", '    - "**/*.java"', "---", "", "body"].join("\n"));
+    const finding = createFinding("The selected value should remain visible.");
+    const requests: Parameters<ReviewModelRunner>[0][] = [];
+    const runner = createReviewRunner({
+      discover: { findings: [finding] },
+      validate: { findings: [finding] },
+    }, requests);
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, reviewersDir, undefined, runner);
+      expect(result.status).toBe("success");
+      expect(requests.map((request) => request.stage)).toEqual(["discover", "validate"]);
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+});
 
 const SAMPLE_DIFF = [
   "diff --git a/src/a.ts b/src/a.ts",
@@ -263,260 +403,3 @@ function initGitRepoWithUnicodeRename(): { dir: string } {
   return { dir };
 }
 
-/** A fake `pi` that logs each invocation (env flag + call order) and returns a distinguishable report. */
-function installFakePi(binDir: string, logPath: string, withSummaries = false): void {
-  const report = withSummaries
-    ? [
-        'if [ -n "$VETTE_REVIEWER_EXTRA_DIRECTIVE" ]; then',
-        `  printf '{"summary":"lane summary","findings":[{"severity":"non-critical","comment":"from-has-extra","test":{"status":"suggested","testName":"t","testCode":"c"}}]}'`,
-        "else",
-        `  printf '{"summary":"default summary","findings":[{"severity":"non-critical","comment":"from-no-extra","test":{"status":"suggested","testName":"t","testCode":"c"}}]}'`,
-        "fi",
-      ]
-    : [
-        `printf '{"findings":[{"severity":"non-critical","comment":"from-%s","test":{"status":"suggested","testName":"t","testCode":"c"}}]}' "$FLAG"`,
-      ];
-
-  writeFileSync(
-    join(binDir, "pi"),
-    [
-      "#!/bin/sh",
-      "cat > /dev/null",
-      'FLAG="no-extra"',
-      'if [ -n "$VETTE_REVIEWER_EXTRA_DIRECTIVE" ]; then FLAG="has-extra"; fi',
-      `echo "$VETTE_REVIEW_STAGE:$FLAG" >> ${JSON.stringify(logPath)}`,
-      'if [ "$VETTE_REVIEW_STAGE" = "validate" ]; then printf \'%s\' "$VETTE_VALIDATION_CANDIDATES"; exit 0; fi',
-      ...report,
-    ].join("\n") + "\n",
-  );
-  chmodSync(join(binDir, "pi"), 0o755);
-}
-
-describe("runReviewOnce reviewer lanes", () => {
-  test("runs one isolated test when overlapping review lanes report the same expectation", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-pipeline-"));
-    const logPath = join(binDir, "order.log");
-    const adapterInputPath = join(binDir, "adapter-input.json");
-    const finding = { severity: "non-critical", comment: "The updated selection should remain visible.", file: "src.ts", line: 1, test: { status: "suggested", testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" } };
-    writeFileSync(join(binDir, "pi"), [
-      "#!/bin/sh",
-      "cat > /dev/null",
-      `echo \"$VETTE_REVIEW_STAGE\" >> ${JSON.stringify(logPath)}`,
-      `if [ \"$VETTE_REVIEW_STAGE\" = \"validate\" ]; then printf '%s' \"$VETTE_VALIDATION_CANDIDATES\"; else printf '%s' '${JSON.stringify({ findings: [finding] }).replaceAll("'", "'\\''")}'; fi`,
-    ].join("\n") + "\n");
-    chmodSync(join(binDir, "pi"), 0o755);
-    writeFileSync(join(binDir, "vette-adapter"), [
-      "#!/bin/sh",
-      `cat > ${JSON.stringify(adapterInputPath)}`,
-      `echo adapter >> ${JSON.stringify(logPath)}`,
-      `printf '%s' '{\"results\":[{\"finding\":0,\"outcome\":\"failed\",\"outputExcerpt\":\"Expected failure reproduced\"}]}'`,
-    ].join("\n") + "\n");
-    chmodSync(join(binDir, "vette-adapter"), 0o755);
-
-    const reviewersDir = join(dir, "reviewers");
-    mkdirSync(reviewersDir);
-    writeFileSync(join(reviewersDir, "core.md"), ["---", "name: core", "description: d", "when:", "  glob:", '    - "**/*.ts"', "---", "review"].join("\n"));
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "npm test", VETTE_TEST_ADAPTER: "vette-adapter" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
-      expect(result.status).toBe("success");
-      if (result.status === "success") {
-        expect(result.report.findings).toHaveLength(1);
-        expect(result.report.findings[0]?.test).toMatchObject({ status: "executed", outcome: "failed", command: "vette-adapter" });
-      }
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover", "discover", "validate", "adapter"]);
-      const adapterInput = JSON.parse(readFileSync(adapterInputPath, "utf8"));
-      expect(adapterInput.findings).toHaveLength(1);
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-  test("rejects malformed reviewer configuration before invoking the default model review", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-invalid-reviewer-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath);
-    const reviewersDir = join(dir, "reviewers");
-    mkdirSync(reviewersDir);
-    writeFileSync(join(reviewersDir, "invalid.md"), ["---", "name: invalid", "---", "body"].join("\n"));
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      await expect(
-        runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir),
-      ).rejects.toThrow(/description/);
-      expect(() => readFileSync(logPath, "utf8")).toThrow();
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-
-  test("with no reviewers directory, behaves exactly like a single default-only run", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath);
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce(
-        { repository: "o/r", baseSha: base, headSha: head },
-        config,
-        "extension.js",
-        join(dir, "reviewers-does-not-exist"),
-      );
-      expect(result.status).toBe("success");
-      if (result.status === "success") {
-        expect(result.report.findings).toHaveLength(1);
-      }
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-
-  test("ignores an ambient reviewer directive during the default whole-diff run", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath);
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    const originalDirective = process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE = "stale reviewer directive";
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce(
-        { repository: "o/r", baseSha: base, headSha: head },
-        config,
-        "extension.js",
-        join(dir, "reviewers-does-not-exist"),
-      );
-
-      expect(result.status).toBe("success");
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-      if (originalDirective === undefined) delete process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE;
-      else process.env.VETTE_REVIEWER_EXTRA_DIRECTIVE = originalDirective;
-    }
-  });
-
-  test("runs a matched reviewer lane as a second, scoped invocation and merges its findings", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath);
-
-    const reviewersDir = join(dir, "reviewers");
-    mkdirSync(reviewersDir);
-    writeFileSync(
-      join(reviewersDir, "prompt-clarity.md"),
-      ["---", "name: prompt-clarity", "description: d", "when:", "  glob:", '    - "**/*.prompt.md"', "---", "", "body"].join(
-        "\n",
-      ),
-    );
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
-
-      expect(result.status).toBe("success");
-      if (result.status === "success") {
-        expect(result.report.findings).toHaveLength(2);
-      }
-      // Discovery runs globally and in each matching lane before the validation pass.
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "discover:has-extra", "validate:has-extra"]);
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-
-  test("composes default and reviewer-lane summaries while merging findings", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-summary-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath, true);
-
-    const reviewersDir = join(dir, "reviewers");
-    mkdirSync(reviewersDir);
-    writeFileSync(
-      join(reviewersDir, "prompt-clarity.md"),
-      ["---", "name: prompt-clarity", "description: d", "when:", "  glob:", '    - "**/*.prompt.md"', "---", "", "body"].join(
-        "\n",
-      ),
-    );
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
-
-      expect(result.status).toBe("success");
-      if (result.status === "success") {
-        expect(result.report.findings).toHaveLength(2);
-        expect(result.report.summary).toBe("default summary\n\nlane summary");
-      }
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-
-  test("skips invoking a reviewer whose glob matches none of the changed files", async () => {
-    const { dir, base, head } = initGitRepo();
-    const binDir = mkdtempSync(join(tmpdir(), "vette-bin-"));
-    const logPath = join(binDir, "calls.log");
-    installFakePi(binDir, logPath);
-
-    const reviewersDir = join(dir, "reviewers");
-    mkdirSync(reviewersDir);
-    writeFileSync(
-      join(reviewersDir, "java-only.md"),
-      ["---", "name: java-only", "description: d", "when:", "  glob:", '    - "**/*.java"', "---", "", "body"].join("\n"),
-    );
-
-    const originalCwd = process.cwd();
-    const originalPath = process.env.PATH;
-    process.chdir(dir);
-    process.env.PATH = `${binDir}:${originalPath}`;
-    try {
-      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
-      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, "extension.js", reviewersDir);
-
-      expect(result.status).toBe("success");
-      expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["discover:no-extra", "validate:has-extra"]);
-    } finally {
-      process.chdir(originalCwd);
-      process.env.PATH = originalPath;
-    }
-  });
-});

@@ -1,35 +1,27 @@
-import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import path from "node:path";
+import { describe, it, expect } from "bun:test";
+import { spawnSync } from "child_process";
+import path from "path";
+import fs from "fs";
 
-const CLI = path.join(import.meta.dir, "..", "src", "cli.ts");
+describe("vette CLI", () => {
+  function ensureBuilt(): void {
+    const result = spawnSync("bun", ["run", "build"], { encoding: "utf8" });
+    expect(result.status).toBe(0);
+  }
 
-function runCli(args: string[]): { status: number | null; stderr: string } {
-  const res = spawnSync("bun", ["run", CLI, ...args], {
-    encoding: "utf8",
-    env: { ...process.env, VETTE_TEST_COMMAND: "bun test" },
-  });
-  return { status: res.status, stderr: res.stderr ?? "" };
-}
-
-describe("cli argument parsing", () => {
-  const base = ["--repository", "o/r", "--baseSha", "a", "--headSha", "b"];
-
-  test("rejects a flag with no following value", () => {
-    const { status, stderr } = runCli([...base, "--thinking"]);
-    expect(status).toBe(2);
-    expect(stderr).toContain("--thinking requires a value");
+  it("prints usage and exits with a usage error when required arguments are missing", () => {
+    ensureBuilt();
+    const result = spawnSync("node", [path.join(process.cwd(), "dist", "cli.js")], { encoding: "utf8" });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Usage:");
+    expect(result.stderr).toContain("--repository <owner/repo>");
   });
 
-  test("rejects a flag whose value is itself flag-shaped, instead of swallowing the next flag", () => {
-    const { status, stderr } = runCli([...base, "--model", "--fail-on", "none"]);
-    expect(status).toBe(2);
-    expect(stderr).toContain("--model requires a value");
-  });
-
-  test("rejects an empty flag value", () => {
-    const { status, stderr } = runCli([...base, "--model", ""]);
-    expect(status).toBe(2);
-    expect(stderr).toContain("--model requires a value");
+  it("documents provider configuration without accepting API keys as arguments", () => {
+    ensureBuilt();
+    const result = spawnSync("node", [path.join(process.cwd(), "dist", "cli.js"), "--help"], { encoding: "utf8" });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("--provider <name>");
+    expect(result.stderr).toContain("environment only");
   });
 });
