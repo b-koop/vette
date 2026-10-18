@@ -54,7 +54,7 @@ function renderFindingBody(finding: Finding): string {
   lines.push(`**Suggested test:** \`${finding.test.testName}\``);
   lines.push(
     finding.test.status === "executed"
-      ? `_Status: executed via \`${finding.test.command}\`_`
+      ? `_Isolated test adapter: ${finding.test.outcome ?? "executed"} via \`${finding.test.command}\`_`
       : "_Status: suggested (not executed)_",
   );
   lines.push("");
@@ -116,7 +116,7 @@ export function renderCommentBody(
     lines.push(`**Suggested test:** \`${finding.test.testName}\``);
     lines.push(
       finding.test.status === "executed"
-        ? `_Status: executed via \`${finding.test.command}\`_`
+        ? `_Isolated test adapter: ${finding.test.outcome ?? "executed"} via \`${finding.test.command}\`_`
         : "_Status: suggested (not executed)_",
     );
     lines.push("");

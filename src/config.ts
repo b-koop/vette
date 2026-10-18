@@ -15,16 +15,14 @@ export type Config = {
   provider: string | undefined;
   model: string;
   apiKey: string | undefined;
-  // Unset by default: pi is only invoked with --thinking when the caller
-  // explicitly asks for a level (via --thinking or the `thinking` action
-  // input), so an unconfigured run gets pi's own default behavior rather
-  // than this tool silently forcing "medium" on every invocation.
+  // Unset by default: vette omits the thinking override unless the caller
+  // explicitly supplies one, preserving the selected provider's default.
   thinking: ThinkingLevel | undefined;
   testCommand: string | undefined;
+  testAdapter: string | undefined;
   failOn: FailOn;
   postSeverities: Set<PostSeverity>;
   githubToken: string | undefined;
-  maxTestCommandCalls: number;
 };
 
 export class ConfigError extends Error {}
@@ -70,29 +68,23 @@ export function parsePostSeverities(raw: string): Set<PostSeverity> {
 }
 
 /**
- * Loads the parts of Config that are safe and sensible to source from the
- * environment: secrets (apiKey, githubToken), which should never appear in
- * process argv (visible via `ps`/`/proc`); maxTestCommandCalls, a minor
- * operational knob; and testCommand, which must reach the `pi` child
- * process's own loadConfig() call (see pi-extension-entry.ts) and so can't
- * be a CLI-arg-only value the way provider/model/thinking are. Everything
- * else (provider, model, failOn, postSeverities, thinking) is deliberately
- * NOT read here — those are set only via CLI arguments in cli.ts, each with
- * its own fixed default below, so `vette-review --help` is the single
- * source of truth for how to configure a run rather than a mix of flags and
- * implicit env lookups.
+ * Loads the parts of Config that must come from the environment: secrets
+ * (apiKey, githubToken), which must never appear in process argv, and
+ * test/adapter settings, which are passed to the isolated validation adapter.
+ * Everything else (provider, model, failOn, postSeverities, thinking) is
+ * deliberately NOT read here — those are set only via CLI arguments in
+ * cli.ts, each with its own fixed default below, so `vette-review --help`
+ * remains the source of truth for how to configure a run.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const apiKey = env.PI_API_KEY ?? readEnvOrInput(env, "api-key");
   const githubToken = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? readEnvOrInput(env, "github-token");
 
-  const rawMaxCalls = env.VETTE_MAX_TEST_COMMAND_CALLS ?? readEnvOrInput(env, "max-test-command-calls") ?? "5";
-  const maxTestCommandCalls = Number.parseInt(rawMaxCalls, 10);
-  if (!Number.isFinite(maxTestCommandCalls) || maxTestCommandCalls < 0) {
-    throw new ConfigError(`Invalid max-test-command-calls configuration: "${rawMaxCalls}"`);
-  }
-
   const rawTestCommand = env.VETTE_TEST_COMMAND ?? readEnvOrInput(env, "test-command");
+  const testAdapter = env.VETTE_TEST_ADAPTER ?? readEnvOrInput(env, "test-adapter");
+  if (testAdapter && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(testAdapter)) {
+    throw new ConfigError("Invalid test-adapter: provide one trusted executable name available on PATH, with no path or arguments.");
+  }
   if (rawTestCommand === undefined) {
     throw new ConfigError(
       "test-command is required (set the action's `test-command` input, or VETTE_TEST_COMMAND when running the CLI directly).",
@@ -106,9 +98,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apiKey,
     thinking: undefined,
     testCommand: rawTestCommand,
+    testAdapter,
     failOn: DEFAULT_FAIL_ON,
     postSeverities: new Set(DEFAULT_POST_SEVERITIES),
     githubToken,
-    maxTestCommandCalls,
   };
 }

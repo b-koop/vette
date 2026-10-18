@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import path from "path";
-import { fileURLToPath } from "url";
 import {
   loadConfig,
   ConfigError,
@@ -11,9 +9,8 @@ import {
   ALLOWED_FAIL_ON,
 } from "./config.js";
 import { runReviewOnce } from "./run-review.js";
+import { withDurableReview } from "./durable-review-store.js";
 import { postOrUpdateReviewComment } from "./github-comment.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Returns the value following `flag` in argv, or undefined if `flag` isn't
@@ -46,18 +43,19 @@ function printUsage(exitCode: number): never {
       "",
       "Options:",
       "  --pr <number>            Pull request number; when provided and a GitHub token is configured, posts/updates a PR comment.",
-      "  --provider <name>        Provider passed to pi's --provider flag (e.g. anthropic, openrouter, openai). Default: unset (let model/pi decide).",
-      "  --model <id>             Model passed to pi's --model flag. Default: anthropic/claude-sonnet-5.",
-      `  --thinking <level>       Reasoning effort passed to pi (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: unset (pi's own default; --thinking is only passed to pi when this is set).`,
+      "  --provider <name>        Provider in the Pi SDK catalog (e.g. anthropic, openrouter, openai). Default: infer from model.",
+      "  --model <id>             Model in the Pi SDK catalog. Default: anthropic/claude-sonnet-5.",
+      `  --thinking <level>       Reasoning effort (${ALLOWED_THINKING_LEVELS.join(", ")}). Default: SDK provider default.`,
       `  --fail-on <level>        Minimum severity that fails the job (${ALLOWED_FAIL_ON.join(", ")}). Default: critical.`,
       "  --post-severities <csv>  Comma-separated severities to render as full findings in the PR comment. Default: critical,non-critical.",
       "  --help",
       "",
-      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc via pi, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
+      "API keys and tokens (ANTHROPIC_API_KEY/OPENROUTER_API_KEY/etc, PI_API_KEY, GH_TOKEN/GITHUB_TOKEN) are read from",
       "the environment only, never accepted as arguments, so they never appear in process listings or CI-echoed commands.",
       "",
-      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required: it must reach the",
-      "pi child process's own config load, so it cannot be a CLI-only flag. Configuration fails with no test-command set.",
+      "test-command is also environment-only (VETTE_TEST_COMMAND / INPUT_TEST_COMMAND) and is required as adapter input.",
+      "Set VETTE_TEST_ADAPTER to a trusted executable name on PATH to execute generated tests in its isolated sandbox.",
+      "Without an adapter, generated test code is posted as a suggestion and is not executed."
     ].join("\n"),
   );
   process.exit(exitCode);
@@ -123,11 +121,28 @@ async function main(): Promise<void> {
     }
   }
 
-  const extensionPath = path.join(__dirname, "pi-extension-entry.js");
-  const result = await runReviewOnce(
-    { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined },
-    config,
-    extensionPath,
+  const reviewInput = { repository, baseSha, headSha, pullRequestNumber: prArg ? Number(prArg) : undefined };
+  const runKey = `${repository}:${prArg ?? "cli"}:${baseSha}:${headSha}`;
+  const [owner, repo] = repository.split("/");
+  const publish = prArg && config.githubToken && owner && repo
+    ? async (reviewResult: Awaited<ReturnType<typeof runReviewOnce>>) => {
+        if (reviewResult.status !== "success") return;
+        const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({
+          owner,
+          repo,
+          prNumber: Number(prArg),
+          headSha,
+          report: reviewResult.report,
+          postSeverities: config.postSeverities,
+        });
+        console.error(`PR comment ${action}. ${inlinePosted} finding(s) posted inline, ${summaryOnly} in the summary.`);
+      }
+    : undefined;
+  const result = await withDurableReview(
+    runKey,
+    (journal) => runReviewOnce(reviewInput, config, undefined, journal),
+    (report) => ({ status: "success" as const, report, exitCode: report.findings.some((finding) => finding.severity === "critical") ? 4 : 0 }),
+    publish,
   );
 
   if (result.status === "empty-diff") {
@@ -136,41 +151,18 @@ async function main(): Promise<void> {
   }
 
   if (result.status === "malformed-output") {
-    const laneNote = result.reviewer ? ` (reviewer lane: ${result.reviewer})` : "";
-    console.error(`Review agent produced malformed output${laneNote} (pi exit status: ${result.piExitStatus}):`);
-    if (result.spawnError) {
-      console.error(`Failed to launch pi: ${result.spawnError}`);
+    const stage = result.reviewer ? ` during ${result.reviewer}` : "";
+    console.error(`Review failed${stage}:`);
+    if (result.error) console.error(`Model request failed: ${result.error}`);
+    if (result.responsePreview) {
+      console.error("--- model response (first 8000 chars) ---");
+      console.error(result.responsePreview);
     }
-    if (result.stderr) {
-      console.error("--- pi stderr ---");
-      console.error(result.stderr);
-    }
-    if (result.stdoutPreview) {
-      console.error("--- pi stdout (first 8000 chars) ---");
-      console.error(result.stdoutPreview);
-    }
-    if (!result.spawnError && !result.stderr && !result.stdoutPreview) {
-      console.error("pi produced no output on stdout or stderr and no spawn error was captured.");
-    }
+    if (!result.error && !result.responsePreview) console.error("The model returned no usable report.");
     process.exit(3);
   }
 
   console.log(JSON.stringify(result.report, null, 2));
-
-  if (prArg && config.githubToken) {
-    const [owner, repo] = repository.split("/");
-    if (owner && repo) {
-      const { action, inlinePosted, summaryOnly } = await postOrUpdateReviewComment({
-        owner,
-        repo,
-        prNumber: Number(prArg),
-        headSha,
-        report: result.report,
-        postSeverities: config.postSeverities,
-      });
-      console.error(`PR comment ${action}. ${inlinePosted} finding(s) posted inline, ${summaryOnly} in the summary.`);
-    }
-  }
 
   if (config.failOn === "critical" && result.exitCode === 4) {
     process.exit(4);
