@@ -52,6 +52,12 @@ const EXTENSION_LANG_MAP: Record<string, string> = {
   ".yaml": "yaml",
 };
 
+export const SUPPORTED_LANGUAGES = [...new Set(Object.values(EXTENSION_LANG_MAP))];
+
+export function isSupportedLanguage(lang: string): boolean {
+  return SUPPORTED_LANGUAGES.includes(lang);
+}
+
 export function detectLang(path: string): string | undefined {
   const ext = path.match(/\.[a-zA-Z0-9]+$/)?.[0];
   return ext ? EXTENSION_LANG_MAP[ext.toLowerCase()] : undefined;

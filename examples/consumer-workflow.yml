@@ -4,17 +4,19 @@
 # and adjust `test-command` to that repo's own test runner.
 name: vette-review
 
-# IMPORTANT: use `pull_request`, not `pull_request_target`. With
-# `pull_request`, GitHub withholds repo secrets (ANTHROPIC_API_KEY,
-# GITHUB_TOKEN) from workflow runs triggered by a fork's pull request by
-# default, so fork PRs are reviewed with no credentials rather than with
-# elevated ones. Switching to `pull_request_target` to review forks
-# requires the full fork-trust design this action does not implement yet
-# (see the project README's "out of scope for v1" section) — don't do it
-# without that.
+# IMPORTANT: use `pull_request`, not `pull_request_target`. Fork-triggered
+# runs receive no repository secrets, so skip them rather than expecting a
+# model review without credentials. Do not use `pull_request_target` to expose
+# secrets to fork-controlled code.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+
+# pi-durable JSONL state is single-writer. Serialize reviews for each PR;
+# disable cancellation so an in-progress checkpoint can close cleanly.
+concurrency:
+  group: vette-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -27,14 +29,14 @@ jobs:
     # access. author_association reflects the PR author's relationship to
     # the repo, not the actor re-running the workflow, so this can't be
     # spoofed by re-running someone else's PR.
-    if: contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.pull_request.author_association)
+    if: contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.pull_request.author_association) && github.event.pull_request.head.repo.fork == false
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 200
 
-      # b-koop/vette must be public (or your repo granted org-level access)
-      # for this to resolve — see SETUP.md prerequisites.
+      # b-koop/vette must be public for this to resolve — see SETUP.md
+      # prerequisites.
       - uses: b-koop/vette@main # pin to a released tag once this repo cuts one; it's private, so consuming repos need access
         with:
           model: "anthropic/claude-sonnet-5"
