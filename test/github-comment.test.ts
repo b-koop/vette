@@ -4,7 +4,9 @@ import type { Finding, ReviewReport } from "../src/review-schema.js";
 
 const criticalFinding: Finding = {
   severity: "critical",
+  title: "Negative quantities should be rejected, but discount accepts them.",
   comment: "negative quantity is not rejected",
+  discovery: "Found by tracing the changed discount calculation.",
   file: "src/billing/discount.ts",
   line: 47,
   test: {
@@ -19,7 +21,9 @@ const criticalFinding: Finding = {
 
 const generalFinding: Finding = {
   severity: "non-critical",
+  title: "NaN should have a fallback, but formatCurrency returns NaN.",
   comment: "NaN not handled",
+  discovery: "Found by examining formatter inputs.",
   test: {
     status: "suggested",
     testName: "formatCurrency handles NaN",
@@ -33,6 +37,17 @@ const report: ReviewReport = {
 };
 
 describe("renderCommentBody", () => {
+  test("renders the expectation before discovery and test folds", () => {
+    const body = renderCommentBody(42, report, new Set(["critical", "non-critical"]), [generalFinding], 1);
+    const titleIndex = body.indexOf(generalFinding.title);
+    const discoveryIndex = body.indexOf("<summary>How this was found</summary>");
+    const testIndex = body.indexOf("<summary>Reproducing test: formatCurrency handles NaN</summary>");
+    expect(titleIndex).toBeGreaterThanOrEqual(0);
+    expect(titleIndex).toBeLessThan(discoveryIndex);
+    expect(discoveryIndex).toBeLessThan(testIndex);
+    expect(body).toContain(generalFinding.discovery);
+    expect(body).toContain(generalFinding.test.testCode);
+  });
   test("includes the PR-scoped marker", () => {
     const body = renderCommentBody(42, report, new Set(["critical", "non-critical"]), [generalFinding], 1);
     expect(body).toContain("<!-- vette-review:pr-42 -->");
@@ -119,6 +134,8 @@ describe("postOrUpdateReviewComment", () => {
     const inlineCall = calls.find((c) => c.args.some((a) => a.startsWith("line=")));
     expect(inlineCall?.args).toContain("path=src/billing/discount.ts");
     expect(inlineCall?.args).toContain("line=47");
+    expect(inlineCall?.args).not.toContain("start_line=47");
+    expect(inlineCall?.args).not.toContain("start_side=RIGHT");
     expect(inlineCall?.args).toContain("commit_id=deadbeef");
     expect(inlineCall?.input).toContain("negative quantity");
     expect(inlineCall?.input).toContain("test(...)");
@@ -158,6 +175,8 @@ describe("postOrUpdateReviewComment", () => {
 
     const summaryCall = calls.find((c) => c.args[0] === "pr" && c.args[1] === "comment");
     expect(summaryCall?.input).toContain("negative quantity");
+    expect(summaryCall?.input).toContain("<summary>How this was found</summary>");
+    expect(summaryCall?.input).toContain("<summary>Reproducing test: rejects negative quantity</summary>");
   });
 
   test("clears previously posted inline comments before posting new ones", async () => {
@@ -291,5 +310,29 @@ describe("postOrUpdateReviewComment", () => {
 
     expect(result.inlinePosted).toBe(0);
     expect(result.summaryOnly).toBe(2);
+  });
+  test("posts multiline locations using both range endpoints and their sides", async () => {
+    const calls: { args: string[]; input?: string }[] = [];
+    const ranged: Finding = {
+      ...criticalFinding,
+      startLine: 44,
+      startSide: "LEFT",
+      side: "RIGHT",
+    };
+    const gh = makeGh({
+      calls,
+      onListIssueComments: () => ({ stdout: "", stderr: "" }),
+      onListReviewComments: () => ({ stdout: "", stderr: "" }),
+      onInlinePost: () => ({ stdout: "{}", stderr: "" }),
+    });
+    await postOrUpdateReviewComment({
+      owner: "acme", repo: "widgets", prNumber: 7, headSha: "deadbeef",
+      report: { findings: [ranged] }, postSeverities: new Set(["critical"]), gh,
+    });
+    const args = calls.find((call) => call.args.some((arg) => arg.startsWith("line=")))?.args ?? [];
+    expect(args).toContain("start_line=44");
+    expect(args).toContain("start_side=LEFT");
+    expect(args).toContain("line=47");
+    expect(args).toContain("side=RIGHT");
   });
 });

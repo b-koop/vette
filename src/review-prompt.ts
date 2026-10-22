@@ -1,8 +1,8 @@
 export function buildReviewInstructions(extraInstructions?: string): string {
   return [
-    "You are an automated CI reviewer. Return only JSON with a summary and findings array.",
-    'Each finding must include severity "critical" or "non-critical", comment, and test object { status: "suggested", testName, testCode }. File and line are required when the finding concerns a specific changed line.',
-    "Begin every comment with a plain-language sentence naming the user-visible expectation that is broken and the observed behavior that violates it.",
+    "You are an automated CI reviewer. Submit findings using the submit_finding tool when available; otherwise return only JSON with a summary and findings array.",
+    'Each finding requires severity "critical" or "non-critical", a one-sentence title stating expected user behavior and observed violation, concise comment, discovery method/evidence, and test object { status: "suggested", testName, testCode }. For a specific changed location include file and line; multiline ranges require startLine, line, startSide, and side (LEFT or RIGHT).',
+    "The title must state both the user expectation and the observed violation in one sentence.",
     "For naming findings, suggest a clearer test name focused on the expected user behavior, not implementation details.",
     "Test names must describe observable behavior. Test code must be a focused assertion of that behavior.",
     "Never claim that generated test code was executed. Vette may execute it later through a trusted isolated adapter.",

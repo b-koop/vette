@@ -47,32 +47,31 @@ const SEVERITY_LABEL: Record<Severity, string> = {
 };
 
 function renderFindingBody(finding: Finding): string {
-  const lines: string[] = [];
-  lines.push(`### ${SEVERITY_LABEL[finding.severity]}`);
-  lines.push(finding.comment);
-  lines.push("");
-  lines.push(`**Suggested test:** \`${finding.test.testName}\``);
-  lines.push(
+  const lines = [
+    `### ${SEVERITY_LABEL[finding.severity]} — ${finding.title}`,
+    "",
+    finding.comment,
+    "",
+    "<details><summary>How this was found</summary>",
+    "",
+    finding.discovery,
+    "",
+    "</details>",
+    "",
+    `<details><summary>Reproducing test: ${finding.test.testName}</summary>`,
+    "",
     finding.test.status === "executed"
       ? `_Isolated test adapter: ${finding.test.outcome ?? "executed"} via \`${finding.test.command}\`_`
       : "_Status: suggested (not executed)_",
-  );
-  lines.push("");
-  lines.push("```ts");
-  lines.push(finding.test.testCode);
-  lines.push("```");
-
+    "",
+    "```ts",
+    finding.test.testCode,
+    "```",
+  ];
   if (finding.test.status === "executed" && finding.test.outputExcerpt) {
-    lines.push("");
-    lines.push("<details><summary>Test output</summary>");
-    lines.push("");
-    lines.push("```");
-    lines.push(finding.test.outputExcerpt);
-    lines.push("```");
-    lines.push("");
-    lines.push("</details>");
+    lines.push("", "Test output:", "```", finding.test.outputExcerpt, "```");
   }
-
+  lines.push("", "</details>");
   return lines.join("\n");
 }
 
@@ -106,34 +105,10 @@ export function renderCommentBody(
   }
 
   for (const finding of findings) {
-    lines.push("");
-    lines.push("---");
-    lines.push("");
+    lines.push("", "---", "");
     const location = finding.file ? `\`${finding.file}${finding.line ? `:${finding.line}` : ""}\`` : "general";
     lines.push(`### ${SEVERITY_LABEL[finding.severity]} — ${location}`);
-    lines.push(finding.comment);
-    lines.push("");
-    lines.push(`**Suggested test:** \`${finding.test.testName}\``);
-    lines.push(
-      finding.test.status === "executed"
-        ? `_Isolated test adapter: ${finding.test.outcome ?? "executed"} via \`${finding.test.command}\`_`
-        : "_Status: suggested (not executed)_",
-    );
-    lines.push("");
-    lines.push("```ts");
-    lines.push(finding.test.testCode);
-    lines.push("```");
-
-    if (finding.test.status === "executed" && finding.test.outputExcerpt) {
-      lines.push("");
-      lines.push("<details><summary>Test output</summary>");
-      lines.push("");
-      lines.push("```");
-      lines.push(finding.test.outputExcerpt);
-      lines.push("```");
-      lines.push("");
-      lines.push("</details>");
-    }
+    lines.push(renderFindingBody(finding));
   }
 
   lines.push("");
@@ -213,10 +188,11 @@ async function postInlineComment(
       `commit_id=${headSha}`,
       "-f",
       `path=${finding.file}`,
+      ...(finding.startLine !== undefined ? ["-F", `start_line=${finding.startLine}`, "-f", `start_side=${finding.startSide}`] : []),
       "-F",
       `line=${finding.line}`,
       "-f",
-      "side=RIGHT",
+      `side=${finding.side ?? "RIGHT"}`,
     ], { input: body });
     return { posted: true };
   } catch (err) {
