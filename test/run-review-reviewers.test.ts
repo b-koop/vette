@@ -76,6 +76,9 @@ describe("runReviewOnce reviewer lanes", () => {
         expect(result.report.findings[0]?.test).toMatchObject({ status: "executed", outcome: "failed", command: "vette-adapter" });
       }
       expect(requests.map((request) => request.stage)).toEqual(["discover", "discover:core", "validate"]);
+      const validationRequest = requests[2]!;
+      expect(validationRequest.userPrompt).toContain("Validation pass:");
+      expect(validationRequest.userPrompt).toContain("not a request to discover findings");
       expect(JSON.parse(readFileSync(adapterInputPath, "utf8")).findings).toHaveLength(1);
     } finally {
       process.chdir(originalCwd);

@@ -263,11 +263,14 @@ export async function runReviewOnce(
     reviewDiff: string,
     extraInstructions: string,
   ): Promise<string> => {
+    const userPrompt = stage === "validate"
+      ? `Validation pass: improve or preserve test evidence only for the existing findings in the system instructions. Do not perform another diff review or create, remove, merge, or rewrite findings. Return only JSON matching the required report schema, preserving the existing findings exactly and attaching test evidence.\n\nRepository diff for test context only (not a request to discover findings):\n${reviewDiff}`
+      : `Review the following git diff. Return only JSON matching the required report schema.\n\n${reviewDiff}`;
     return modelRunner({
       runKey,
       stage,
       systemPrompt: buildReviewInstructions(extraInstructions),
-      userPrompt: `Review the following git diff. Return only JSON matching the required report schema.\n\n${reviewDiff}`,
+      userPrompt,
     }, config);
   };
   let report = await journal?.get("discovered");
