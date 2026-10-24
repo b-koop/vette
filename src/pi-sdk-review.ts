@@ -61,6 +61,28 @@ function responseText(model: unknown): string {
     Boolean(block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string"),
   ).map((block) => block.text).join("\n");
 }
+function redactDiagnostic(detail: unknown, config: Config): string {
+  let text: string;
+  try {
+    text = typeof detail === "string" ? detail : JSON.stringify(detail) ?? String(detail);
+  } catch {
+    text = "Provider returned an unreadable error detail.";
+  }
+  const secrets = [
+    config.apiKey,
+    config.githubToken,
+    ...Object.entries(process.env)
+      .filter(([name]) => /(?:API_KEY|TOKEN|SECRET|PASSWORD)/i.test(name))
+      .map(([, value]) => value),
+  ].filter((value): value is string => Boolean(value && value.length >= 4));
+  for (const secret of new Set(secrets)) text = text.split(secret).join("[REDACTED]");
+  text = text
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/g, "[REDACTED]")
+    .replace(/"((?:api[_-]?key|access[_-]?token|authorization|client[_-]?secret))"\s*:\s*"[^"]*"/gi, '"$1":"[REDACTED]"')
+    .slice(0, 1200);
+  return text || "Provider returned no diagnostic detail.";
+}
 
 /** Run one isolated review stage with a durable Pi conversation, without invoking the `pi` CLI. */
 export async function runPiSdkReview(
@@ -130,7 +152,10 @@ export async function runPiSdkReview(
     }, context);
     const settled = await submission.wait(context);
     if (settled.status !== "done") {
-      throw new Error(`Pi review agent did not finish: ${settled.reason}`);
+      const detail = redactDiagnostic(settled.detail, config);
+      throw new Error(
+        `Pi review failed at stage=${request.stage}, provider=${provider}, model=${config.model}: ${settled.reason}. Detail: ${detail}`,
+      );
     }
 
     const page = await root.entries({ order: "descending" }, 100, undefined, context);
