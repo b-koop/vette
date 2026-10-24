@@ -13,6 +13,13 @@ import type { Config } from "./config.js";
 
 const context = BACKGROUND_CONTEXT;
 
+export class SubmitFindingValidationError extends Error {
+  constructor(detail: string) {
+    super(`Malformed submit_finding tool input: ${detail}`);
+    this.name = "SubmitFindingValidationError";
+  }
+}
+
 export type PiSdkReviewRequest = {
   runKey: string;
   stage: string;
@@ -61,7 +68,7 @@ function responseText(model: unknown): string {
     Boolean(block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string"),
   ).map((block) => block.text).join("\n");
 }
-function redactDiagnostic(detail: unknown, config: Config): string {
+export function redactDiagnostic(detail: unknown, config: Config): string {
   let text: string;
   try {
     text = typeof detail === "string" ? detail : JSON.stringify(detail) ?? String(detail);
@@ -91,7 +98,7 @@ export async function runPiSdkReview(
   dependencies: PiSdkReviewDependencies = {},
 ): Promise<string> {
   const findings: Finding[] = [];
-  let toolValidationError: string | undefined;
+  let toolValidationError: SubmitFindingValidationError | undefined;
   const submitFinding = defineTool({
     name: "submit_finding",
     description: "Submit one validated review finding; cannot execute commands or modify files.",
@@ -101,8 +108,9 @@ export async function runPiSdkReview(
         findings.push(validateFinding(args.finding));
         return { output: [{ type: "text", text: "Finding accepted." }] };
       } catch (error) {
-        toolValidationError = error instanceof Error ? error.message : String(error);
-        throw error;
+        const detail = error instanceof Error ? error.message : String(error);
+        toolValidationError = new SubmitFindingValidationError(detail);
+        throw toolValidationError;
       }
     },
   });
@@ -151,6 +159,7 @@ export async function runPiSdkReview(
       whenBusy: "reject",
     }, context);
     const settled = await submission.wait(context);
+    if (toolValidationError) throw toolValidationError;
     if (settled.status !== "done") {
       const detail = redactDiagnostic(settled.detail, config);
       throw new Error(
@@ -161,7 +170,6 @@ export async function runPiSdkReview(
     const page = await root.entries({ order: "descending" }, 100, undefined, context);
     const answer = page.items.find((entry) => entry.id === settled.answer && AssistantEntry.is(entry));
     const message = answer?.model?.find((item) => item.role === "assistant");
-    if (toolValidationError) throw new Error(`Malformed submit_finding tool input: ${toolValidationError}`);
     const text = responseText(message);
     if (findings.length > 0) return JSON.stringify({ findings });
     return text;

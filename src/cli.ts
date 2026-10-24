@@ -153,7 +153,13 @@ async function main(): Promise<void> {
   if (result.status === "malformed-output") {
     const stage = result.reviewer ? ` during ${result.reviewer}` : "";
     console.error(`Review failed${stage}:`);
-    if (result.error) console.error(`Model request failed: ${result.error}`);
+    if (result.error) {
+      if (result.failureKind === "model-request") {
+        console.error(`Model request failed: ${result.error}`);
+      } else {
+        console.error(`Review/report failed: ${result.error}`);
+      }
+    }
     if (result.responsePreview) {
       console.error("--- model response (first 8000 chars) ---");
       console.error(result.responsePreview);

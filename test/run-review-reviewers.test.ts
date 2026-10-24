@@ -1,3 +1,4 @@
+import { buildReviewInstructions } from "../src/review-prompt.js";
 import { describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, chmodSync } from "node:fs";
@@ -16,6 +17,7 @@ import type { ReviewerDefinition } from "../src/reviewer-schema.js";
 import type { ReviewReport } from "../src/review-schema.js";
 import { loadConfig } from "../src/config.js";
 import { withDurableReview } from "../src/durable-review-store.js";
+import { SubmitFindingValidationError } from "../src/pi-sdk-review.js";
 function createFinding(comment: string, file = "src.ts", line = 1) {
   return {
     severity: "non-critical" as const,
@@ -39,6 +41,44 @@ function createReviewRunner(
     return JSON.stringify(report);
   };
 }
+
+test("review instructions require complete behavior-focused test code", () => {
+  const prompt = buildReviewInstructions();
+  expect(prompt).toContain("test declaration/name");
+  expect(prompt).toContain("fixture and setup");
+  expect(prompt).toContain("action that exercises the behavior");
+  expect(prompt).toContain("assertions for expected behavior");
+  expect(prompt).toContain("not an isolated assertion");
+  expect(prompt).toContain("Never claim that generated test code was executed.");
+});
+
+  test("classifies a model request failure separately from malformed report output", async () => {
+    const { dir, base, head } = initGitRepo();
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const modelFailure = await runReviewOnce(
+        { repository: "o/r", baseSha: base, headSha: head },
+        config,
+        join(dir, "missing-reviewers"),
+        undefined,
+        async () => { throw new Error("provider unavailable"); },
+      );
+      const reportFailure = await runReviewOnce(
+        { repository: "o/r", baseSha: base, headSha: head },
+        config,
+        join(dir, "missing-reviewers"),
+        undefined,
+        async () => "not JSON",
+      );
+      expect(modelFailure).toMatchObject({ status: "malformed-output", failureKind: "model-request", responsePreview: "", reviewer: "discover" });
+      expect(modelFailure.status === "malformed-output" && modelFailure.error).toContain("Model request failed: provider unavailable");
+      expect(reportFailure).toMatchObject({ status: "malformed-output", failureKind: "validation", responsePreview: "not JSON", reviewer: "discover" });
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
 
 describe("runReviewOnce reviewer lanes", () => {
   test("deduplicates overlapping findings before validating and executing one test", async () => {
@@ -75,10 +115,83 @@ describe("runReviewOnce reviewer lanes", () => {
         expect(result.report.findings[0]?.test).toMatchObject({ status: "executed", outcome: "failed", command: "vette-adapter" });
       }
       expect(requests.map((request) => request.stage)).toEqual(["discover", "discover:core", "validate"]);
+      const validationRequest = requests[2]!;
+      expect(validationRequest.userPrompt).toContain("Validation pass:");
+      expect(validationRequest.userPrompt).toContain("not a request to discover findings");
       expect(JSON.parse(readFileSync(adapterInputPath, "utf8")).findings).toHaveLength(1);
     } finally {
       process.chdir(originalCwd);
       process.env.PATH = originalPath;
+    }
+  });
+
+  test("reports safe validation diagnostics when validation changes finding identity", async () => {
+    const { dir, base, head } = initGitRepo();
+    const original = createFinding("The selection should remain visible.");
+    const changed = { ...original, title: "The selection can disappear unexpectedly." };
+    const runner: ReviewModelRunner = async ({ stage }) => JSON.stringify({
+      findings: [stage === "validate" ? changed : original],
+    });
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true", PI_API_KEY: "secret-provider-key" } as NodeJS.ProcessEnv);
+      config.provider = "provider";
+      config.model = "provider/model";
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, join(dir, "no-reviewers"), undefined, runner);
+      expect(result.status).toBe("malformed-output");
+      if (result.status === "malformed-output") {
+        expect(result.failureKind).toBe("validation");
+        expect(result.error).toContain("stage=validate");
+        expect(result.error).toContain("provider=provider");
+        expect(result.error).toContain("model=provider/model");
+        expect(result.error).toContain("Immutable finding identity changed");
+        expect(result.error).toContain("expected 1 finding(s), received 1");
+        expect(result.error).toContain("title");
+        expect(result.error).not.toContain("secret-provider-key");
+        expect(result.error).not.toContain(original.title);
+        expect(result.error).not.toContain(changed.title);
+      }
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+
+  test("classifies typed submit-finding errors as validation and other errors as model requests", async () => {
+    const { dir, base, head } = initGitRepo();
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const input = { repository: "o/r", baseSha: base, headSha: head };
+      const typedFailure = await runReviewOnce(
+        input,
+        config,
+        join(dir, "no-reviewers"),
+        undefined,
+        async () => { throw new SubmitFindingValidationError("finding.title is required"); },
+      );
+      expect(typedFailure.status).toBe("malformed-output");
+      if (typedFailure.status === "malformed-output") {
+        expect(typedFailure.failureKind).toBe("validation");
+        expect(typedFailure.error).toContain("Malformed submit_finding tool input");
+        expect(typedFailure.error).not.toContain("Model request failed");
+      }
+
+      const genericFailure = await runReviewOnce(
+        input,
+        config,
+        join(dir, "no-reviewers"),
+        undefined,
+        async () => { throw new Error("Malformed submit_finding tool input: finding.title is required"); },
+      );
+      expect(genericFailure.status).toBe("malformed-output");
+      if (genericFailure.status === "malformed-output") {
+        expect(genericFailure.failureKind).toBe("model-request");
+        expect(genericFailure.error).toContain("Model request failed");
+      }
+    } finally {
+      process.chdir(originalCwd);
     }
   });
 
@@ -281,6 +394,22 @@ describe("deduplicateFindings", () => {
       { severity: "critical", file: "src/a.ts", line: 4, comment: "Expected B", test: { status: "suggested", testName: "b", testCode: "b" } },
     ] });
     expect(report.findings).toHaveLength(3);
+  });
+
+  test("keeps findings with distinct changed-code ranges separate when they end on the same line", () => {
+    const comment = "The selection should remain visible.";
+    const report = deduplicateFindings({ findings: [
+      { ...createFinding(comment, "src/a.ts", 4), startLine: 2, startSide: "RIGHT" as const, side: "RIGHT" as const },
+      { ...createFinding(comment, "src/a.ts", 4), startLine: 3, startSide: "RIGHT" as const, side: "RIGHT" as const },
+      { ...createFinding(comment, "src/a.ts", 4), startLine: 2, startSide: "LEFT" as const, side: "LEFT" as const },
+    ] });
+
+    expect(report.findings).toHaveLength(3);
+    expect(report.findings.map(({ startLine, line, startSide, side }) => [startLine, line, startSide, side])).toEqual([
+      [2, 4, "RIGHT", "RIGHT"],
+      [3, 4, "RIGHT", "RIGHT"],
+      [2, 4, "LEFT", "LEFT"],
+    ]);
   });
 });
 
