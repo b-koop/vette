@@ -1,6 +1,6 @@
 // Shell metacharacters that could chain, redirect, substitute, or otherwise
 // smuggle a second command alongside the allowlisted one.
-const DISALLOWED_METACHARS = /[;&|<>\n]/;
+const DISALLOWED_METACHARS = /[;&|<>`$\n]/;
 
 export type CommandCheckResult =
   | { allowed: true }
@@ -37,6 +37,9 @@ export function isAllowedTestCommand(requested: string | null, configured: strin
     return { allowed: false, reason: "no test command configured; shell execution is disabled" };
   }
   if (requested === null) {
+    return { allowed: false, reason: "could not determine the requested command; blocking by default" };
+  }
+  if (requested.trim().length === 0) {
     return { allowed: true };
   }
   if (DISALLOWED_METACHARS.test(requested)) {
