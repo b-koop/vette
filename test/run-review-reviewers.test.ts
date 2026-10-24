@@ -288,12 +288,14 @@ describe("deduplicateFindings", () => {
     const report = deduplicateFindings({ findings: [
       { ...createFinding(comment, "src/a.ts", 4), startLine: 2, startSide: "RIGHT" as const, side: "RIGHT" as const },
       { ...createFinding(comment, "src/a.ts", 4), startLine: 3, startSide: "RIGHT" as const, side: "RIGHT" as const },
+      { ...createFinding(comment, "src/a.ts", 4), startLine: 2, startSide: "LEFT" as const, side: "LEFT" as const },
     ] });
 
-    expect(report.findings).toHaveLength(2);
+    expect(report.findings).toHaveLength(3);
     expect(report.findings.map(({ startLine, line, startSide, side }) => [startLine, line, startSide, side])).toEqual([
       [2, 4, "RIGHT", "RIGHT"],
       [3, 4, "RIGHT", "RIGHT"],
+      [2, 4, "LEFT", "LEFT"],
     ]);
   });
 });
