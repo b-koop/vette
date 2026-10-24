@@ -61,7 +61,7 @@ function responseText(model: unknown): string {
     Boolean(block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string"),
   ).map((block) => block.text).join("\n");
 }
-function redactDiagnostic(detail: unknown, config: Config): string {
+export function redactDiagnostic(detail: unknown, config: Config): string {
   let text: string;
   try {
     text = typeof detail === "string" ? detail : JSON.stringify(detail) ?? String(detail);

@@ -153,12 +153,11 @@ async function main(): Promise<void> {
   if (result.status === "malformed-output") {
     const stage = result.reviewer ? ` during ${result.reviewer}` : "";
     console.error(`Review failed${stage}:`);
-    if (result.error) console.error(`Model request failed: ${result.error}`);
+    console.error(`${result.failureKind === "model-request" ? "Model request failed" : "Validation/output failure"}: ${result.error}`);
     if (result.responsePreview) {
       console.error("--- model response (first 8000 chars) ---");
       console.error(result.responsePreview);
     }
-    if (!result.error && !result.responsePreview) console.error("The model returned no usable report.");
     process.exit(3);
   }
 

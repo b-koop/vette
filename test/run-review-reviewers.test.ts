@@ -82,6 +82,38 @@ describe("runReviewOnce reviewer lanes", () => {
     }
   });
 
+  test("reports safe validation diagnostics when validation changes finding identity", async () => {
+    const { dir, base, head } = initGitRepo();
+    const original = createFinding("The selection should remain visible.");
+    const changed = { ...original, title: "The selection can disappear unexpectedly." };
+    const runner: ReviewModelRunner = async ({ stage }) => JSON.stringify({
+      findings: [stage === "validate" ? changed : original],
+    });
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true", PI_API_KEY: "secret-provider-key" } as NodeJS.ProcessEnv);
+      config.provider = "provider";
+      config.model = "provider/model";
+      const result = await runReviewOnce({ repository: "o/r", baseSha: base, headSha: head }, config, join(dir, "no-reviewers"), undefined, runner);
+      expect(result.status).toBe("malformed-output");
+      if (result.status === "malformed-output") {
+        expect(result.failureKind).toBe("validation");
+        expect(result.error).toContain("stage=validate");
+        expect(result.error).toContain("provider=provider");
+        expect(result.error).toContain("model=provider/model");
+        expect(result.error).toContain("Immutable finding identity changed");
+        expect(result.error).toContain("expected 1 finding(s), received 1");
+        expect(result.error).toContain("title");
+        expect(result.error).not.toContain("secret-provider-key");
+        expect(result.error).not.toContain(original.title);
+        expect(result.error).not.toContain(changed.title);
+      }
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+
   test("rejects malformed reviewer configuration before requesting model work", async () => {
     const { dir, base, head } = initGitRepo();
     const reviewersDir = join(dir, "reviewers");

@@ -7,6 +7,7 @@ import { loadReviewers, DEFAULT_REVIEWERS_DIR } from "./reviewer-loader.js";
 import { reviewerMatchesFile, type DiffStatus, type FileContext } from "./file-matcher.js";
 import type { ReviewerDefinition } from "./reviewer-schema.js";
 import type { ReviewJournal } from "./review-schema.js";
+import { redactDiagnostic } from "./pi-sdk-review.js";
 import { runTestAdapter } from "./test-adapter.js";
 
 export type ReviewInput = {
@@ -22,10 +23,19 @@ export type ReviewRunResult =
       status: "malformed-output";
       error: string;
       responsePreview: string;
+      failureKind: "model-request" | "validation";
       // Identifies the reviewer lane when malformed output did not come from discovery.
       reviewer?: string;
     }
   | { status: "success"; report: ReviewReport; exitCode: number };
+function diagnostic(config: Config, stage: string, cause: string): string {
+  const provider = config.provider ?? config.model.split("/", 1)[0] ?? "unknown";
+  return redactDiagnostic(`stage=${stage}, provider=${provider}, model=${config.model}: ${cause}`, config);
+}
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export function listChangedFilesFromGit(baseSha: string, headSha: string): string[] {
   const res = spawnSync("git", ["diff", "--name-only", "-z", `${baseSha}..${headSha}`], { encoding: "utf8" });
@@ -268,12 +278,15 @@ export async function runReviewOnce(
     try {
       stdout = await invokeModel(stage, diff, "");
     } catch (error) {
-      return { status: "malformed-output", error: error instanceof Error ? error.message : String(error), responsePreview: "", reviewer: stage };
+      const detail = errorDetail(error);
+      const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+      const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
+      return { status: "malformed-output", error: diagnostic(config, stage, cause), responsePreview: "", reviewer: stage, failureKind };
     }
     try {
       report = parseAndValidateReviewReport(stdout);
-    } catch {
-      return { status: "malformed-output", error: "", responsePreview: stdout.slice(0, 8000), reviewer: stage };
+    } catch (error) {
+      return { status: "malformed-output", error: diagnostic(config, stage, `Report/schema parsing failed: ${errorDetail(error)}`), responsePreview: stdout.slice(0, 8000), reviewer: stage, failureKind: "validation" };
     }
 
   // Additional, optionally-defined reviewer lanes (see reviewer-loader.ts):
@@ -296,21 +309,24 @@ export async function runReviewOnce(
       try {
         laneResponse = await invokeModel(laneName, scopedDiff, extraDirective);
       } catch (error) {
-        return { status: "malformed-output", error: error instanceof Error ? error.message : String(error), responsePreview: "", reviewer: reviewer.name };
+        const detail = errorDetail(error);
+        const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+        const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
+        return { status: "malformed-output", error: diagnostic(config, laneName, cause), responsePreview: "", reviewer: reviewer.name, failureKind };
       }
-
       try {
         const laneReport = parseAndValidateReviewReport(laneResponse);
         report = {
           summary: [report.summary, laneReport.summary].filter(Boolean).join("\n\n") || undefined,
           findings: [...report.findings, ...laneReport.findings],
         };
-      } catch {
+      } catch (error) {
         return {
           status: "malformed-output",
-          error: "",
+          error: diagnostic(config, laneName, `Report/schema parsing failed: ${errorDetail(error)}`),
           responsePreview: laneResponse.slice(0, 8000),
           reviewer: reviewer.name,
+          failureKind: "validation",
         };
       }
     }
@@ -337,30 +353,63 @@ export async function runReviewOnce(
     try {
       validationResponse = await invokeModel("validate", diff, validationDirective);
     } catch (error) {
+      const detail = errorDetail(error);
+      const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+      const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
       return {
         status: "malformed-output",
-        error: error instanceof Error ? error.message : String(error),
+        error: diagnostic(config, "validate", cause),
         responsePreview: "",
         reviewer: "validation",
+        failureKind,
       };
     }
+    let validated: ReviewReport;
     try {
-      const validated = parseAndValidateReviewReport(validationResponse);
-      const identity = (finding: ReviewReport["findings"][number]) => JSON.stringify([
-        finding.title,
-        finding.severity,
-        finding.comment.trim().replace(/\s+/g, " ").toLocaleLowerCase(),
-        finding.file ?? "",
-        finding.startLine ?? "",
-        finding.line ?? "",
-        finding.startSide ?? "",
-        finding.side ?? "",
-        finding.discovery,
-      ]);
-      const evidenceByFinding = new Map(validated.findings.map((finding) => [identity(finding), finding.test]));
-      if (validated.findings.length !== report.findings.length || report.findings.some((finding) => !evidenceByFinding.has(identity(finding)))) {
-        throw new Error("validation output changed the discovered finding set");
+      validated = parseAndValidateReviewReport(validationResponse);
+    } catch (error) {
+      return {
+        status: "malformed-output",
+        error: diagnostic(config, "validate", `Report/schema parsing failed: ${errorDetail(error)}`),
+        responsePreview: validationResponse.slice(0, 8000),
+        reviewer: "validation",
+        failureKind: "validation",
+      };
+    }
+    const identityFields = ["title", "severity", "comment", "file", "startLine", "line", "startSide", "side", "discovery"] as const;
+    const identity = (finding: ReviewReport["findings"][number]) => JSON.stringify([
+      finding.title,
+      finding.severity,
+      finding.comment.trim().replace(/\s+/g, " ").toLocaleLowerCase(),
+      finding.file ?? "",
+      finding.startLine ?? "",
+      finding.line ?? "",
+      finding.startSide ?? "",
+      finding.side ?? "",
+      finding.discovery,
+    ]);
+    const evidenceByFinding = new Map(validated.findings.map((finding) => [identity(finding), finding.test]));
+    if (validated.findings.length !== report.findings.length || report.findings.some((finding) => !evidenceByFinding.has(identity(finding)))) {
+      const mismatchedFields = new Set<string>();
+      for (let index = 0; index < Math.min(report.findings.length, validated.findings.length); index++) {
+        const expected = report.findings[index]!;
+        const received = validated.findings[index]!;
+        for (const field of identityFields) {
+          const normalize = (value: unknown) => field === "comment" && typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLocaleLowerCase() : value ?? "";
+          if (normalize(expected[field]) !== normalize(received[field])) mismatchedFields.add(field);
+        }
       }
+      const fields = mismatchedFields.size ? `; identity fields differ: ${[...mismatchedFields].join(", ")}` : "";
+      return {
+        status: "malformed-output",
+        error: diagnostic(config, "validate", `Immutable finding identity changed: expected ${report.findings.length} finding(s), received ${validated.findings.length}${fields}`),
+        responsePreview: validationResponse.slice(0, 8000),
+        reviewer: "validation",
+        failureKind: "validation",
+      };
+    }
+
+    try {
       report = {
         ...report,
         findings: report.findings.map((finding) => {
@@ -391,12 +440,13 @@ export async function runReviewOnce(
           }),
         };
       }
-    } catch {
+    } catch (error) {
       return {
         status: "malformed-output",
-        error: "",
+        error: diagnostic(config, "validate", `Validation processing failed: ${errorDetail(error)}`),
         responsePreview: validationResponse.slice(0, 8000),
         reviewer: "validation",
+        failureKind: "validation",
       };
     }
   }
