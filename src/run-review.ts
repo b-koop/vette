@@ -49,7 +49,14 @@ export function deduplicateFindings(report: ReviewReport): ReviewReport {
   const findings = new Map<string, ReviewReport["findings"][number]>();
   for (const finding of report.findings) {
     const normalize = (value: string | undefined) => (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
-    const key = [normalize(finding.file), finding.line ?? "", normalize(finding.comment)].join("\0");
+    const key = [
+      normalize(finding.file),
+      finding.startLine ?? "",
+      finding.line ?? "",
+      finding.startSide ?? "",
+      finding.side ?? "",
+      normalize(finding.comment),
+    ].join("\0");
     const existing = findings.get(key);
     if (!existing) {
       findings.set(key, finding);
