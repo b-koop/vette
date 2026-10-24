@@ -1,3 +1,4 @@
+import { buildReviewInstructions } from "../src/review-prompt.js";
 import { describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, chmodSync } from "node:fs";
@@ -39,6 +40,43 @@ function createReviewRunner(
     return JSON.stringify(report);
   };
 }
+
+test("review instructions require complete behavior-focused test code", () => {
+  const prompt = buildReviewInstructions();
+  expect(prompt).toContain("test declaration/name");
+  expect(prompt).toContain("fixture and setup");
+  expect(prompt).toContain("action that exercises the behavior");
+  expect(prompt).toContain("assertions for expected behavior");
+  expect(prompt).toContain("not an isolated assertion");
+  expect(prompt).toContain("Never claim that generated test code was executed.");
+});
+
+  test("classifies a model request failure separately from malformed report output", async () => {
+    const { dir, base, head } = initGitRepo();
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const modelFailure = await runReviewOnce(
+        { repository: "o/r", baseSha: base, headSha: head },
+        config,
+        join(dir, "missing-reviewers"),
+        undefined,
+        async () => { throw new Error("provider unavailable"); },
+      );
+      const reportFailure = await runReviewOnce(
+        { repository: "o/r", baseSha: base, headSha: head },
+        config,
+        join(dir, "missing-reviewers"),
+        undefined,
+        async () => "not JSON",
+      );
+      expect(modelFailure).toMatchObject({ status: "malformed-output", failureKind: "model-request", error: "provider unavailable", responsePreview: "" });
+      expect(reportFailure).toMatchObject({ status: "malformed-output", failureKind: "review-report", responsePreview: "not JSON", reviewer: "discover" });
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
 
 describe("runReviewOnce reviewer lanes", () => {
   test("deduplicates overlapping findings before validating and executing one test", async () => {
