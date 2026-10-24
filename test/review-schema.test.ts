@@ -9,7 +9,9 @@ import { ReviewOutputError } from "../src/json-extract.js";
 
 const executedFinding = {
   severity: "critical" as const,
-  comment: "negative quantity is not rejected",
+  title: "Negative quantities should be rejected, but applyDiscount accepts them.",
+  comment: "Rejects negative quantity in discount calculation.",
+  discovery: "Found by tracing applyDiscount's input handling in the changed diff.",
   file: "src/billing/discount.ts",
   line: 47,
   test: {
@@ -23,7 +25,9 @@ const executedFinding = {
 
 const suggestedFinding = {
   severity: "non-critical" as const,
+  title: "NaN should have a display fallback, but formatCurrency returns NaN.",
   comment: "formatCurrency does not handle NaN",
+  discovery: "Found by inspecting the formatter's handling of numeric inputs.",
   test: {
     status: "suggested" as const,
     testName: "formatCurrency returns '-' for NaN input",
@@ -72,9 +76,19 @@ describe("validateReviewReport", () => {
     expect(() => validateReviewReport({ findings: "nope" })).toThrow(ReviewOutputError);
   });
 
+  test("rejects partial, reversed, or invalid-sided changed-line ranges", () => {
+    const valid = { ...suggestedFinding, file: "src/a.ts", startLine: 3, line: 4, startSide: "RIGHT", side: "RIGHT" };
+    expect(() => validateReviewReport({ findings: [{ ...valid, startSide: undefined }] })).toThrow(ReviewOutputError);
+    expect(() => validateReviewReport({ findings: [{ ...valid, startLine: 5 }] })).toThrow(ReviewOutputError);
+    expect(() => validateReviewReport({ findings: [{ ...valid, side: "MIDDLE" }] })).toThrow(ReviewOutputError);
+  });
   test("accepts an empty findings array", () => {
     const report = validateReviewReport({ findings: [] });
     expect(report.findings).toEqual([]);
+  });
+  test("accepts complete single-line and ranged locations", () => {
+    expect(validateReviewReport({ findings: [{ ...suggestedFinding, file: "src/a.ts", line: 4 }] }).findings).toHaveLength(1);
+    expect(validateReviewReport({ findings: [{ ...suggestedFinding, file: "src/a.ts", startLine: 3, line: 4, startSide: "LEFT", side: "RIGHT" }] }).findings).toHaveLength(1);
   });
 });
 

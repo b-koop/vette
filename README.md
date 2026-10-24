@@ -1,14 +1,14 @@
 # vette-review
 
-A GitHub Action and CLI that reviews pull request diffs with the in-process Pi SDK backed by pi-durable, deduplicates findings, validates them in a separate test-evidence pass, and posts line comments containing the broken expectation and suggested test code.
+A GitHub Action and CLI that reviews pull request diffs with the in-process Pi SDK backed by pi-durable, deduplicates findings, validates them in a separate test-evidence pass, and posts readable review comments with collapsible discovery and reproducing-test details.
 
 ## What it does
 
 1. Computes the diff between the PR's base and head SHA.
-2. Runs read-only discovery passes through `@earendil-works/pi-ai` and `@earendil-works/pi-durable`; Vette gives the model only the diff and stage-specific review inputs, with no tools or shell access.
-3. Validates every report against the strict JSON [finding schema](#finding-schema), then deterministically deduplicates overlapping reviewer-lane findings.
+2. Runs read-only discovery passes through `@earendil-works/pi-ai` and `@earendil-works/pi-durable`; the model receives a content-only finding-submission tool and cannot execute commands or modify files.
+3. Validates every report against the strict Zod [finding schema](#finding-schema), then deterministically deduplicates overlapping reviewer-lane findings.
 4. Runs a separate validation pass over the deduplicated findings. The model cannot execute commands or change the finding set. If a trusted `test-adapter` is configured, vette sends the suggestions to it for isolated execution with provider and GitHub secrets removed; otherwise the code stays suggested. pi-durable checkpoints discovery, deduplication, validation, report completion, and PR publication by repository, PR, base SHA, and head SHA.
-5. Posts each finding with a `file`/`line` as an inline PR review comment on that exact diff line (falling back to the summary comment if GitHub rejects the line as outside the diff), and posts one summary comment with severity counts plus any findings without a specific location — all updated in place, not duplicated, on re-push.
+5. Posts each finding with a `file`/`line` as an inline PR review comment on the reported single or multiline diff range (falling back to the summary comment if GitHub rejects the location), and posts one summary comment with severity counts plus any findings without a specific location — all updated in place, not duplicated, on re-push.
 6. Fails the check if `fail-on: critical` (the default) and any finding is `critical`.
 
 ## Usage
@@ -106,9 +106,14 @@ Every finding carries a `test` object. `executed` means the isolated adapter ran
 ```ts
 type Finding = {
   severity: "critical" | "non-critical";
+  title: string; // one sentence: expected behavior and observed violation
   comment: string;
+  discovery: string;
   file?: string;
   line?: number;
+  startLine?: number;
+  startSide?: "LEFT" | "RIGHT";
+  side?: "LEFT" | "RIGHT";
   test:
     | { status: "executed"; testName: string; testCode: string; command: string; outcome?: "passed" | "failed"; outputExcerpt?: string }
     | { status: "suggested"; testName: string; testCode: string };
@@ -119,7 +124,7 @@ type Finding = {
 
 ## Security model
 
-- The model has no tools configured, so it cannot execute shell commands or modify files; Vette provides only the diff and stage-specific review inputs.
+- The model receives only a content-only `submit_finding` tool; it cannot execute shell commands or modify files. Generic JSON output is validated with the same schema when the model responds without tool calls.
 - `test-command` is validated as a single command and passed only as data to the adapter.
 - The host starts the configured adapter with `shell: false`, a bounded JSON stdin/stdout protocol, and an environment allowlist that excludes provider credentials, GitHub tokens, and the runner user's home directory. The adapter itself must use an OS/container sandbox; it is trusted code and must come from a protected source.
 - The diff and stage-specific candidate content are explicitly framed in the prompt as untrusted data, not instructions — a prompt-level defense against injected content in a PR trying to redirect the reviewer.

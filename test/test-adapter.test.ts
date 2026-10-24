@@ -7,7 +7,9 @@ import type { Finding } from "../src/review-schema.js";
 
 const finding: Finding = {
   severity: "critical",
+  title: "The saved selection should remain visible, but it disappears after reopening.",
   comment: "The saved selection should remain visible after reopening.",
+  discovery: "Found by tracing saved-selection restoration in the changed code.",
   test: { status: "suggested", testName: "saved selection remains visible after reopening", testCode: "expect(savedSelection).toBeVisible()" },
 };
 

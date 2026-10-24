@@ -19,7 +19,9 @@ import { withDurableReview } from "../src/durable-review-store.js";
 function createFinding(comment: string, file = "src.ts", line = 1) {
   return {
     severity: "non-critical" as const,
+    title: `${comment} The expected behavior is violated.`,
     comment,
+    discovery: "Found in the changed implementation during reviewer analysis.",
     file,
     line,
     test: { status: "suggested" as const, testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" },
@@ -179,7 +181,7 @@ describe("withDurableReview", () => {
     const directory = mkdtempSync(join(tmpdir(), "vette-durable-resume-"));
     const original = process.env.VETTE_DURABLE_DIR;
     process.env.VETTE_DURABLE_DIR = directory;
-    const report: ReviewReport = { findings: [{ severity: "critical", comment: "Expected behavior is missing.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
+    const report: ReviewReport = { findings: [{ severity: "critical", title: "The behavior should work, but the implementation fails.", comment: "Expected behavior is missing.", discovery: "Found in the changed code.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
     let discoveryRuns = 0;
     let validationRuns = 0;
     try {
@@ -210,7 +212,7 @@ describe("withDurableReview", () => {
     const directory = mkdtempSync(join(tmpdir(), "vette-durable-"));
     const original = process.env.VETTE_DURABLE_DIR;
     process.env.VETTE_DURABLE_DIR = directory;
-    const report: ReviewReport = { findings: [{ severity: "critical", comment: "Expected behavior is missing.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
+    const report: ReviewReport = { findings: [{ severity: "critical", title: "The behavior should work, but the implementation fails.", comment: "Expected behavior is missing.", discovery: "Found in the changed code.", test: { status: "suggested", testName: "expected behavior remains available", testCode: "expect(result).toBeDefined()" } }] };
     let calls = 0;
     const review = async () => { calls++; return { status: "success" as const, report, exitCode: 4 }; };
     try {
@@ -229,7 +231,7 @@ describe("withDurableReview", () => {
     const directory = mkdtempSync(join(tmpdir(), "vette-durable-publication-"));
     const original = process.env.VETTE_DURABLE_DIR;
     process.env.VETTE_DURABLE_DIR = directory;
-    const report: ReviewReport = { findings: [{ severity: "critical", comment: "The selected item should remain visible.", test: { status: "suggested", testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" } }] };
+    const report: ReviewReport = { findings: [{ severity: "critical", title: "Selection should remain visible, but it disappears.", comment: "The selected item should remain visible.", discovery: "Found in the changed code.", test: { status: "suggested", testName: "selection remains visible", testCode: "expect(selection).toBeVisible()" } }] };
     let reviewRuns = 0;
     let publishRuns = 0;
     const review = async () => { reviewRuns++; return { status: "success" as const, report, exitCode: 4 }; };
