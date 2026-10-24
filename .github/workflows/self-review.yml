@@ -31,7 +31,7 @@ jobs:
       - uses: ./
         with:
           provider: openrouter
-          model: "anthropic/claude-sonnet-4.5"
+          model: "openai/gpt-6-luna"
           test-command: "bun test"
           fail-on: "critical"
         env:
