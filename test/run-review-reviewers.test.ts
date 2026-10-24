@@ -16,6 +16,7 @@ import type { ReviewerDefinition } from "../src/reviewer-schema.js";
 import type { ReviewReport } from "../src/review-schema.js";
 import { loadConfig } from "../src/config.js";
 import { withDurableReview } from "../src/durable-review-store.js";
+import { SubmitFindingValidationError } from "../src/pi-sdk-review.js";
 function createFinding(comment: string, file = "src.ts", line = 1) {
   return {
     severity: "non-critical" as const,
@@ -108,6 +109,44 @@ describe("runReviewOnce reviewer lanes", () => {
         expect(result.error).not.toContain("secret-provider-key");
         expect(result.error).not.toContain(original.title);
         expect(result.error).not.toContain(changed.title);
+      }
+    } finally {
+      process.chdir(originalCwd);
+    }
+  });
+
+  test("classifies typed submit-finding errors as validation and other errors as model requests", async () => {
+    const { dir, base, head } = initGitRepo();
+    const originalCwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const config = loadConfig({ VETTE_TEST_COMMAND: "true" } as NodeJS.ProcessEnv);
+      const input = { repository: "o/r", baseSha: base, headSha: head };
+      const typedFailure = await runReviewOnce(
+        input,
+        config,
+        join(dir, "no-reviewers"),
+        undefined,
+        async () => { throw new SubmitFindingValidationError("finding.title is required"); },
+      );
+      expect(typedFailure.status).toBe("malformed-output");
+      if (typedFailure.status === "malformed-output") {
+        expect(typedFailure.failureKind).toBe("validation");
+        expect(typedFailure.error).toContain("Malformed submit_finding tool input");
+        expect(typedFailure.error).not.toContain("Model request failed");
+      }
+
+      const genericFailure = await runReviewOnce(
+        input,
+        config,
+        join(dir, "no-reviewers"),
+        undefined,
+        async () => { throw new Error("Malformed submit_finding tool input: finding.title is required"); },
+      );
+      expect(genericFailure.status).toBe("malformed-output");
+      if (genericFailure.status === "malformed-output") {
+        expect(genericFailure.failureKind).toBe("model-request");
+        expect(genericFailure.error).toContain("Model request failed");
       }
     } finally {
       process.chdir(originalCwd);

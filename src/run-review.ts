@@ -2,12 +2,11 @@ import { spawnSync } from "child_process";
 import type { Config } from "./config.js";
 import { parseAndValidateReviewReport, type ReviewReport } from "./review-schema.js";
 import { buildReviewInstructions } from "./review-prompt.js";
-import { runPiSdkReview } from "./pi-sdk-review.js";
+import { redactDiagnostic, runPiSdkReview, SubmitFindingValidationError } from "./pi-sdk-review.js";
 import { loadReviewers, DEFAULT_REVIEWERS_DIR } from "./reviewer-loader.js";
 import { reviewerMatchesFile, type DiffStatus, type FileContext } from "./file-matcher.js";
 import type { ReviewerDefinition } from "./reviewer-schema.js";
 import type { ReviewJournal } from "./review-schema.js";
-import { redactDiagnostic } from "./pi-sdk-review.js";
 import { runTestAdapter } from "./test-adapter.js";
 
 export type ReviewInput = {
@@ -279,7 +278,7 @@ export async function runReviewOnce(
       stdout = await invokeModel(stage, diff, "");
     } catch (error) {
       const detail = errorDetail(error);
-      const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+      const failureKind = error instanceof SubmitFindingValidationError ? "validation" : "model-request";
       const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
       return { status: "malformed-output", error: diagnostic(config, stage, cause), responsePreview: "", reviewer: stage, failureKind };
     }
@@ -310,7 +309,7 @@ export async function runReviewOnce(
         laneResponse = await invokeModel(laneName, scopedDiff, extraDirective);
       } catch (error) {
         const detail = errorDetail(error);
-        const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+        const failureKind = error instanceof SubmitFindingValidationError ? "validation" : "model-request";
         const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
         return { status: "malformed-output", error: diagnostic(config, laneName, cause), responsePreview: "", reviewer: reviewer.name, failureKind };
       }
@@ -354,7 +353,7 @@ export async function runReviewOnce(
       validationResponse = await invokeModel("validate", diff, validationDirective);
     } catch (error) {
       const detail = errorDetail(error);
-      const failureKind = detail.startsWith("Malformed submit_finding tool input:") ? "validation" : "model-request";
+      const failureKind = error instanceof SubmitFindingValidationError ? "validation" : "model-request";
       const cause = failureKind === "validation" ? `Malformed report/schema output: ${detail}` : `Model request failed: ${detail}`;
       return {
         status: "malformed-output",
