@@ -125,10 +125,10 @@ describe("runReviewOnce reviewer lanes", () => {
     }
   });
 
-  test("reports safe validation diagnostics when validation changes finding identity", async () => {
+  test("reports expected and received file paths when validation changes finding identity", async () => {
     const { dir, base, head } = initGitRepo();
     const original = createFinding("The selection should remain visible.");
-    const changed = { ...original, title: "The selection can disappear unexpectedly." };
+    const changed = { ...original, title: "The selection can disappear unexpectedly.", file: "other.ts" };
     const runner: ReviewModelRunner = async ({ stage }) => JSON.stringify({
       findings: [stage === "validate" ? changed : original],
     });
@@ -147,7 +147,8 @@ describe("runReviewOnce reviewer lanes", () => {
         expect(result.error).toContain("model=provider/model");
         expect(result.error).toContain("Immutable finding identity changed");
         expect(result.error).toContain("expected 1 finding(s), received 1");
-        expect(result.error).toContain("title");
+        expect(result.error).toContain("title, file");
+        expect(result.error).toContain('finding[0] file expected="src.ts" received="other.ts"');
         expect(result.error).not.toContain("secret-provider-key");
         expect(result.error).not.toContain(original.title);
         expect(result.error).not.toContain(changed.title);
