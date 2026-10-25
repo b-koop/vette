@@ -400,18 +400,25 @@ export async function runReviewOnce(
     const evidenceByFinding = new Map(validated.findings.map((finding) => [identity(finding), finding.test]));
     if (validated.findings.length !== report.findings.length || report.findings.some((finding) => !evidenceByFinding.has(identity(finding)))) {
       const mismatchedFields = new Set<string>();
+      const fileMismatches: string[] = [];
       for (let index = 0; index < Math.min(report.findings.length, validated.findings.length); index++) {
         const expected = report.findings[index]!;
         const received = validated.findings[index]!;
         for (const field of identityFields) {
           const normalize = (value: unknown) => field === "comment" && typeof value === "string" ? value.trim().replace(/\s+/g, " ").toLocaleLowerCase() : value ?? "";
-          if (normalize(expected[field]) !== normalize(received[field])) mismatchedFields.add(field);
+          if (normalize(expected[field]) !== normalize(received[field])) {
+            mismatchedFields.add(field);
+            if (field === "file") {
+              fileMismatches.push(`finding[${index}] file expected=${JSON.stringify(expected.file ?? null)} received=${JSON.stringify(received.file ?? null)}`);
+            }
+          }
         }
       }
       const fields = mismatchedFields.size ? `; identity fields differ: ${[...mismatchedFields].join(", ")}` : "";
+      const fileDetails = fileMismatches.length ? `; ${fileMismatches.join("; ")}` : "";
       return {
         status: "malformed-output",
-        error: diagnostic(config, "validate", `Immutable finding identity changed: expected ${report.findings.length} finding(s), received ${validated.findings.length}${fields}`),
+        error: diagnostic(config, "validate", `Immutable finding identity changed: expected ${report.findings.length} finding(s), received ${validated.findings.length}${fields}${fileDetails}`),
         responsePreview: validationResponse.slice(0, 8000),
         reviewer: "validation",
         failureKind: "validation",
