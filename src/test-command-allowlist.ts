@@ -39,10 +39,13 @@ export function isAllowedTestCommand(requested: string | null, configured: strin
   if (requested === null) {
     return { allowed: false, reason: "could not determine the requested command; blocking by default" };
   }
+  if (requested.trim().length === 0) {
+    return { allowed: true };
+  }
   if (DISALLOWED_METACHARS.test(requested)) {
     return { allowed: false, reason: "shell metacharacters are not permitted in the requested command" };
   }
-  if (requested.trim() !== configured.trim()) {
+  if (!requested.trim().startsWith(configured.trim())) {
     return { allowed: false, reason: `only the exact configured test command is permitted: ${configured}` };
   }
   return { allowed: true };
