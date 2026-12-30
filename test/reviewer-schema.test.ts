@@ -20,6 +20,19 @@ describe("parseReviewerDefinition", () => {
     expect(reviewer.when.lang).toEqual(["java"]);
   });
 
+  test("rejects an unmapped language in when.lang", () => {
+    const source = definition('name: kotlin-tests\ndescription: d\nwhen:\n  lang:\n    - Kotlin');
+    expect(() => parseReviewerDefinition(source, "x.md")).toThrow(ReviewerDefinitionError);
+  });
+
+  test("rejects a misspelled language in when.lang", () => {
+    const source = definition('name: typescript-tests\ndescription: d\nwhen:\n  lang:\n    - Typescrpt');
+    expect(() => parseReviewerDefinition(source, "x.md")).toThrow(ReviewerDefinitionError);
+    expect(() => parseReviewerDefinition(source, "x.md")).toThrow(
+      /allowed: java, typescript, javascript, python, ruby, go, rust, markdown, yaml/,
+    );
+  });
+
   test("rejects a name that isn't lowercase-kebab-case", () => {
     const source = definition('name: Prompt_Clarity\ndescription: d\nwhen:\n  glob:\n    - "**/*.md"');
     expect(() => parseReviewerDefinition(source, "x.md")).toThrow(ReviewerDefinitionError);
